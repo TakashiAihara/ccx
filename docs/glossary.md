@@ -75,6 +75,16 @@ believed.
 - **relay (message)** — carrying a message to another machine's ccx-agent through the center
   (`MessageRelayService` in `message.proto`, the `relay_messages` table, `apps/agent/internal/message/relay.go`).
   The sender's ccx-agent puts it; the receiver's claims it once and reports the acks.
+- **statusline input** — the JSON Claude Code writes to the statusline command's stdin (model, context
+  use, rate limits, ...). Claude Code gives it to nothing else (`docs/design/statusline-snapshot.md`).
+  Planned, not built.
+- **snapshot** — what `ccx-agent status` returns for one session: declared state, built-in values and
+  readings, prepared ahead of the request (`docs/design/statusline-snapshot.md`). Planned, not built.
+- **probe** — a command the user configures for ccx-agent or the center to run on an interval
+  (`[[probe]]`, `docs/design/statusline-snapshot.md`). Not the `collect` concern, which forwards hook
+  events and runs nothing. Planned, not built.
+- **reading** — one probe's latest output, kept under the probe's key with when it was taken. ccx gives
+  it no meaning, like `metadata`. Planned, not built.
 
 ## Repodirs
 
