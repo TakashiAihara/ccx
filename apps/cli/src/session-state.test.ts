@@ -505,6 +505,21 @@ describe("ccx session (the CLI itself, no center, no store)", () => {
     expect([prefix.code, prefix.err]).toEqual([0, expect.stringContaining(`${other}: declared state could not be read`)]);
   });
 
+  test("a Devin CLI session id is written and read like a full id, without enumerating (#373)", async () => {
+    // 印の読めない別の session。列挙するとその警告が stderr に出る
+    const other = "9e8d7c6b-5a49-4382-9172-6b5a4c3d2e1f";
+    await mkdir(join(homeA, "sessions", other), { recursive: true });
+    await Bun.write(join(homeA, "sessions", other, "meta"), "not a dir");
+    const label = await run(["label", "--", "x", "Some-Slug"]);
+    expect([label.code, label.err]).toEqual([0, ""]);
+    expect((await run(["role", "impl", "some-slug"])).code).toBe(0);
+    expect(await readDeclared("some-slug", homeA)).toEqual({ ...EMPTY_DECLARED, label: "x", role: "impl", labelHistory: h("x") });
+    expect((await run(["status", "some-slug"])).out).toMatch(/role\s+impl/);
+    // CLAUDE_CODE_SESSION_ID 越しでも同じ規則で通る
+    expect((await run(["task", "kaneo ccx#122"], { CLAUDE_CODE_SESSION_ID: "some-slug" })).code).toBe(0);
+    expect((await readDeclared("some-slug", homeA)).task).toBe("kaneo ccx#122");
+  });
+
   test("meta set key / key=value / unset write meta/<key>; bad keys stop before writing", async () => {
     await seed(homeA, SID);
     for (const k of ["..", "a/b", "=x", ".x", "Done"]) {

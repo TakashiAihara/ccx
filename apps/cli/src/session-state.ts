@@ -58,7 +58,7 @@ async function target(idOrPrefix: string | undefined, home: string, store: Trans
   if (idOrPrefix) {
     try {
       // 完全な id なら列挙しない (2,353 session で 1 回 0.3〜0.4 s。auto-label が毎 prompt で呼ぶ。#177)
-      return resolveSessionId(idOrPrefix, isSessionId(idOrPrefix) ? [] : await knownIds(home));
+      return resolveSessionId(idOrPrefix, isSessionId(idOrPrefix.toLowerCase()) ? [] : await knownIds(home));
     } catch (e) {
       if (!(e instanceof NoLocalSession) || !store) throw e;
       const id = await store.resolve(idOrPrefix.toLowerCase()).catch(() => null);
@@ -69,7 +69,7 @@ async function target(idOrPrefix: string | undefined, home: string, store: Trans
   const own = process.env.CLAUDE_CODE_SESSION_ID;
   if (!own) throw new Error("give a session id, or run inside a Claude Code session (CLAUDE_CODE_SESSION_ID)");
   // 引数と同じ規則で通す (小文字化 + session id 検証)。id でない値をパスに使わない
-  if (!isSessionId(own)) throw new Error(`CLAUDE_CODE_SESSION_ID is not a session id: ${own}`);
+  if (!isSessionId(own.toLowerCase())) throw new Error(`CLAUDE_CODE_SESSION_ID is not a session id: ${own}`);
   return own.toLowerCase();
 }
 

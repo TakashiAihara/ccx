@@ -371,4 +371,24 @@ describe("session-state: local files under ~/.claude/sessions/<id>/", () => {
     // 完全な id は手元に無くても通す (印は transcript より前に付けることがある)
     expect(resolveSessionId(other, [])).toBe(other);
   });
+
+  test("a Devin CLI session id (word-word) is a full id: marked, resolved as itself, never as a prefix of another (#373)", async () => {
+    await writeDeclared("aback-ring", { label: "x" }, home);
+    await writeDeclared("aback-ringer-two", { label: "y" }, home);
+    await mkdir(join(home, "sessions", "aback"), { recursive: true });
+    await writeDeclared(SID, { archived: true }, home);
+    expect((await markedSessionIds(home)).sort()).toEqual(["aback-ring", "aback-ringer-two", SID].sort());
+
+    // 手元に無くても、別の Devin id の先頭に当たっても、それ自身
+    expect(resolveSessionId("brave-shape", [])).toBe("brave-shape");
+    expect(resolveSessionId("aback-ring", ["aback-ring", "aback-ringer-two"])).toBe("aback-ring");
+    expect(resolveSessionId("Aback-Ring", [])).toBe("aback-ring");
+    // 一語は Devin の id ではない: 今までどおり先頭一致 (UUID の先頭として)
+    expect(() => resolveSessionId("aback", ["aback-ring"])).toThrow(/no local session/);
+    // 区切りや数字を含むものは id にならない (パスに使う)
+    expect(() => resolveSessionId("../etc", [])).toThrow(/no local session/);
+    expect(() => resolveSessionId("aback-", [])).toThrow(/no local session/);
+    expect(() => resolveSessionId("some-slug/x", [])).toThrow(/no local session/);
+    expect(() => resolveSessionId("../x-y", [])).toThrow(/no local session/);
+  });
 });

@@ -416,6 +416,27 @@ func TestGetSessionStatusConcernsOff(t *testing.T) {
 	}
 }
 
+// A Devin CLI session id (word-word) reads like a Claude Code one; other shapes
+// stay refused because the id becomes a path (#373).
+func TestGetSessionStatusDevinID(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, "sessions", "some-slug", "label"), "x")
+	write(t, filepath.Join(home, "sessions", "some-slug", "role"), "impl")
+	res, err := (&Server{ClaudeHome: home}).GetSessionStatus(context.Background(),
+		connect.NewRequest(&ccxv1.GetSessionStatusRequest{SessionId: "some-slug"}))
+	if err != nil || res.Msg.Declared.GetLabel() != "x" || res.Msg.Declared.GetRole() != "impl" {
+		t.Fatalf("got %v %v, want label x role impl", res, err)
+	}
+	if !ValidSessionID("some-slug") {
+		t.Error("ValidSessionID(some-slug) = false")
+	}
+	for _, bad := range []string{"some", "some-", "-slug", "Some-Slug", "some-slug2", "some/slug", "../x-y"} {
+		if ValidSessionID(bad) {
+			t.Errorf("ValidSessionID(%q) = true", bad)
+		}
+	}
+}
+
 // A heartbeat concern that is configured but not listening (its socket could
 // not open) is enabled and not listening; what the session wants still shows.
 func TestHeartbeatNotListening(t *testing.T) {
