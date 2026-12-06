@@ -38,7 +38,9 @@ import (
 
 // sessionID is the shape Claude Code (a UUID) or Devin CLI (two words, e.g.
 // aback-ring) gives a session; packages/core/src/session-state.ts DEVIN_SESSION_ID
-// holds the same rule (change both). The id becomes a path, hence the length cap.
+// holds the same rule (change both), there case-insensitive because the CLI
+// lowercases before it writes, here lowercase only because the id is used as is.
+// The id becomes a path, hence the length cap.
 var sessionID = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z]+-[a-z]+)$`)
 
 // ValidSessionID says whether id has that shape.

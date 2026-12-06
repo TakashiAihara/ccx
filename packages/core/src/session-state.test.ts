@@ -399,12 +399,14 @@ describe("session-state: local files under ~/.claude/sessions/<id>/", () => {
     // 全部 a-f の UUID の先頭は Devin の形にも当たる: 手元の UUID に当たれば止まる、当たらなければ Devin の id
     const hex = "deadbeef-cafe-4000-8000-000000000001";
     expect(() => resolveSessionId("deadbeef-cafe", [hex, "aback-ring"])).toThrow(/prefix of deadbeef-cafe-4000-8000-000000000001 and also a Devin session id/);
-    expect(() => resolveSessionId("deadbeef-ca", [hex])).toThrow(/give the full id/);
+    expect(() => resolveSessionId("deadbeef-ca", [hex])).toThrow(/give the full UUID/);
     expect(resolveSessionId("deadbeef-cafe", ["deadbeef-0000-4000-8000-000000000001"])).toBe("deadbeef-cafe");
-    // 9 文字目がハイフンでないなら UUID の先頭になりえない: 照合しない
-    expect(resolveSessionId("dead-beef", ["dead-beef-x"])).toBe("dead-beef");
+    // UUID しか扱わない呼び手 (resume) では、Devin の形も UUID の先頭として解く
+    expect(resolveSessionId("deadbeef-cafe", [hex], { devin: false })).toBe(hex);
+    expect(() => resolveSessionId("aback-ring", [hex], { devin: false })).toThrow(/no local session/);
     expect(couldBeUuidPrefix("deadbeef-cafe")).toBe(true);
     expect(couldBeUuidPrefix("deadbeef")).toBe(true);
+    expect(couldBeUuidPrefix("DEADBEEF-CAFE")).toBe(true);
     expect(couldBeUuidPrefix("dead-beef")).toBe(false);
     expect(couldBeUuidPrefix("dead-bee")).toBe(false);
     expect(couldBeUuidPrefix("deadbeef-cafe-4000-8000a")).toBe(false);

@@ -368,7 +368,7 @@ export const isSessionId = (id: string) => UUID.test(id) || DEVIN_SESSION_ID.tes
 
 /** UUID の先頭になりうる形か (`deadbeef-cafe` は Devin の形にも当たる)。位置ごとに 16 進とハイフンを見る */
 export const couldBeUuidPrefix = (q: string) =>
-  q.length > 0 && q.length < 36 && [...q].every((c, i) => ([8, 13, 18, 23].includes(i) ? c === "-" : /[0-9a-f]/.test(c)));
+  q.length > 0 && q.length < 36 && [...q].every((c, i) => ([8, 13, 18, 23].includes(i) ? c === "-" : /[0-9a-f]/i.test(c)));
 
 /**
  * この machine が、その session の宣言状態を持っているか。宣言を 1 度でも書いた (全部
@@ -381,7 +381,7 @@ export async function holdsDeclared(sessionId: string, home = claudeHome()): Pro
 }
 
 /**
- * 印が 1 つでも立っている session の id (transcript の有無は問わない)。ディレクトリが
+ * 印が 1 つでも立っている session の UUID (transcript の有無は問わない。Devin の id は先頭一致の候補にならないので数えない)。ディレクトリが
  * あるだけでは数えない: 印を外した後や、Claude Code 自身が置くファイル (label の履歴
  * 等) で空のディレクトリが残るため。印が読めない session も含める (prefix 解決の候補として)
  */
@@ -411,15 +411,20 @@ export async function markedSessionIds(home = claudeHome()): Promise<string[]> {
  * 完全な id はそのまま。先頭一致は known の中で一意なときだけ通す。
  * 曖昧なら止まる (別の session に印を付けない)
  */
-export function resolveSessionId(idOrPrefix: string, known: Iterable<string>): string {
+export function resolveSessionId(idOrPrefix: string, known: Iterable<string>, { devin = true } = {}): string {
   // Claude Code の id は小文字。大文字で受けても同じ session を指す (Linux では別のディレクトリになる)
   const q = idOrPrefix.toLowerCase();
   const prefixOf = () => [...new Set(known)].filter((id) => UUID.test(id) && id.startsWith(q)).sort();
   if (UUID.test(q)) return q;
-  if (DEVIN_SESSION_ID.test(q)) {
+  // devin: false は UUID しか扱わない呼び手 (resume) 用。Devin の形も UUID の先頭としてだけ読む
+  if (devin && DEVIN_SESSION_ID.test(q)) {
     // 全部 a-f のハイフン入りの UUID の先頭は Devin の形にも当たる。手元の UUID に当たるなら黙ってどちらかに書かない
     const clash = prefixOf();
-    if (clash.length) throw new Error(`${idOrPrefix} is the prefix of ${clash.join(", ")} and also a Devin session id: give the full id`);
+    if (clash.length) {
+      throw new Error(
+        `${idOrPrefix} is the prefix of ${clash.join(", ")} and also a Devin session id: give the full UUID (this Devin id cannot be named by argument)`,
+      );
+    }
     return q;
   }
   const hits = prefixOf();

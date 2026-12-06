@@ -357,7 +357,7 @@ export function registerResume(session: Command): void {
         const known = UUID.test(idOrPrefix.toLowerCase()) ? [] : (await localTranscripts(home)).map((t) => t.sessionId);
         let sessionId: string;
         try {
-          sessionId = resolveSessionId(idOrPrefix, known);
+          sessionId = resolveSessionId(idOrPrefix, known, { devin: false });
         } catch (e) {
           throw new ResumeError(e instanceof Error ? e.message : String(e), 1);
         }

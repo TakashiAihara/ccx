@@ -181,8 +181,12 @@ accepted even when nothing local knows it (a mark may precede the transcript). A
 UUID or a Devin CLI session id: two letter-only words joined by a hyphen, at most 128 characters
 (`aback-ring`; all 1,124 ids on one host in 2026-12 had this shape, and more words would let typos such as
 `fix-ci-now` pass as ids). A Devin id is always a full id and never a prefix candidate (#373). An id that
-is both Devin-shaped and the prefix of a local UUID (`deadbeef-cafe`) is refused: give the full id. Only
-the declared state accepts Devin ids; transcripts, resume and heartbeat take UUIDs. Ids are lowercased:
+is both Devin-shaped and the prefix of a local UUID (`deadbeef-cafe`), as an argument or as
+`CLAUDE_CODE_SESSION_ID`, is refused: give the full UUID. A Devin session with such an id cannot be named
+by argument; its first word would have to be 8 letters from a-f. A UUID only the store knows is not
+checked. Only the declared state (`ccx session ...`, including `ccx session heartbeat`) and
+`ccx-agent status` accept Devin ids; transcripts, resume and ccx-agent's heartbeat concern take UUIDs, and
+resume reads a Devin-shaped argument as a UUID prefix. Ids are lowercased:
 Claude Code's are, and on Linux `0F9A…/archived` would be a different directory that `push` never
 reads. A directory under `~/.claude/sessions/` counts as marked (for prefix resolution) only while a
 mark file (a metadata file under `meta/` included) is in it. Separately, every `ccx session mark / label / task / role / meta` leaves `.ccx-declared` there:

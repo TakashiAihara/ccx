@@ -524,7 +524,11 @@ describe("ccx session (the CLI itself, no center, no store)", () => {
     await seed(homeA, hex);
     const clash = await run(["label", "y", "deadbeef-cafe"]);
     expect(clash.code).toBe(1);
-    expect(clash.err).toMatch(/give the full id/);
+    expect(clash.err).toMatch(/give the full UUID/);
+    // 大文字の引数も、CLAUDE_CODE_SESSION_ID 越しも同じく止まる
+    for (const r of [await run(["label", "y", "DEADBEEF-CAFE"]), await run(["label", "y"], { CLAUDE_CODE_SESSION_ID: "deadbeef-cafe" })]) {
+      expect([r.code, r.err]).toEqual([1, expect.stringMatching(/give the full UUID/)]);
+    }
     expect((await readDeclared("deadbeef-cafe", homeA)).label).toBe("");
     expect((await readDeclared(hex, homeA)).label).toBe("");
   });
