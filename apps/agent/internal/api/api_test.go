@@ -430,7 +430,14 @@ func TestGetSessionStatusDevinID(t *testing.T) {
 	if !ValidSessionID("some-slug") {
 		t.Error("ValidSessionID(some-slug) = false")
 	}
-	for _, bad := range []string{"some", "some-", "-slug", "Some-Slug", "some-slug2", "some/slug", "../x-y"} {
+	if _, err := (&Server{ClaudeHome: home}).GetSessionStatus(context.Background(),
+		connect.NewRequest(&ccxv1.GetSessionStatusRequest{SessionId: "a-" + strings.Repeat("b", 127)})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("a 129-byte id: %v, want invalid_argument", err)
+	}
+	if !ValidSessionID("a-" + strings.Repeat("b", 126)) {
+		t.Error("a 128-byte id is refused")
+	}
+	for _, bad := range []string{"some", "some-", "-slug", "Some-Slug", "some-slug2", "some/slug", "../x-y", "some-slug-x", "some--slug", "ab12-cd", "a-" + strings.Repeat("b", 127)} {
 		if ValidSessionID(bad) {
 			t.Errorf("ValidSessionID(%q) = true", bad)
 		}

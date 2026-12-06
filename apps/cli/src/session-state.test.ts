@@ -516,8 +516,17 @@ describe("ccx session (the CLI itself, no center, no store)", () => {
     expect(await readDeclared("some-slug", homeA)).toEqual({ ...EMPTY_DECLARED, label: "x", role: "impl", labelHistory: h("x") });
     expect((await run(["status", "some-slug"])).out).toMatch(/role\s+impl/);
     // CLAUDE_CODE_SESSION_ID 越しでも同じ規則で通る
-    expect((await run(["task", "kaneo ccx#122"], { CLAUDE_CODE_SESSION_ID: "some-slug" })).code).toBe(0);
+    expect((await run(["task", "kaneo ccx#122"], { CLAUDE_CODE_SESSION_ID: "Some-Slug" })).code).toBe(0);
     expect((await readDeclared("some-slug", homeA)).task).toBe("kaneo ccx#122");
+
+    // 手元の UUID の先頭にも当たる Devin の形は、どちらにも書かずに止まる
+    const hex = "deadbeef-cafe-4000-8000-000000000001";
+    await seed(homeA, hex);
+    const clash = await run(["label", "y", "deadbeef-cafe"]);
+    expect(clash.code).toBe(1);
+    expect(clash.err).toMatch(/give the full id/);
+    expect((await readDeclared("deadbeef-cafe", homeA)).label).toBe("");
+    expect((await readDeclared(hex, homeA)).label).toBe("");
   });
 
   test("meta set key / key=value / unset write meta/<key>; bad keys stop before writing", async () => {
@@ -654,6 +663,14 @@ describe("ccx session with a center: marks are reported as events, and session l
     expect(last.label).toBe("again");
     expect("labelHistory" in last).toBe(false);
     expect((await readDeclared(SID, homeA)).labelHistory.length).toBeGreaterThan(0);
+
+    // A Devin CLI id (#373) is reported the same way: the center takes it, there is no confirmation note
+    const devin = await run(["label", "D", "some-slug"]);
+    expect([devin.code, devin.err]).toEqual([0, ""]);
+    const ids = listEvents(db, { includePayload: true, limit: 50 })
+      .filter((e) => e.producer === 2)
+      .map((e) => JSON.parse(new TextDecoder().decode(e.payload!)).session_id as string);
+    expect(ids).toContain("some-slug");
   });
 
   test("mark with many ids reports each session written, once; a broken setting is said once (#144)", async () => {

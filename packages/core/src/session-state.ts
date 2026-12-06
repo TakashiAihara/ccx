@@ -358,9 +358,17 @@ export async function writeDeclared(sessionId: string, patch: DeclaredPatch, hom
 /** 8-4-4-4-12。Claude Code の session id はこの形 (小文字で書かれる) */
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Devin CLI の id はそれ自体が完全な id で、別 session の prefix としては扱わない */
-export const DEVIN_SESSION_ID = /^[a-z]+(-[a-z]+)+$/;
+/**
+ * Devin CLI の id はそれ自体が完全な id で、別 session の prefix としては扱わない。2 語に限るのは、1 ホストの
+ * 1,124 件 (2026-12) がすべて 2 語で、語を増やすほど打ち間違い (`fix-ci-now`) が id として通るため。
+ * 長さの上限はファイル名に収めるため (apps/agent/internal/api/api.go が同じ規則を写している。変えるなら両方)
+ */
+export const DEVIN_SESSION_ID = /^(?!.{129})[a-z]+-[a-z]+$/i;
 export const isSessionId = (id: string) => UUID.test(id) || DEVIN_SESSION_ID.test(id);
+
+/** UUID の先頭になりうる形か (`deadbeef-cafe` は Devin の形にも当たる)。位置ごとに 16 進とハイフンを見る */
+export const couldBeUuidPrefix = (q: string) =>
+  q.length > 0 && q.length < 36 && [...q].every((c, i) => ([8, 13, 18, 23].includes(i) ? c === "-" : /[0-9a-f]/.test(c)));
 
 /**
  * この machine が、その session の宣言状態を持っているか。宣言を 1 度でも書いた (全部
@@ -380,7 +388,8 @@ export async function holdsDeclared(sessionId: string, home = claudeHome()): Pro
 export async function markedSessionIds(home = claudeHome()): Promise<string[]> {
   let names: string[];
   try {
-    names = (await readdir(join(home, "sessions"))).filter((n) => isSessionId(n));
+    // 先頭一致の候補を集めるためのもので、Devin の id は候補にならない (resolveSessionId)
+    names = (await readdir(join(home, "sessions"))).filter((n) => UUID.test(n));
   } catch {
     return [];
   }
@@ -405,8 +414,15 @@ export async function markedSessionIds(home = claudeHome()): Promise<string[]> {
 export function resolveSessionId(idOrPrefix: string, known: Iterable<string>): string {
   // Claude Code の id は小文字。大文字で受けても同じ session を指す (Linux では別のディレクトリになる)
   const q = idOrPrefix.toLowerCase();
-  if (isSessionId(q)) return q;
-  const hits = [...new Set(known)].filter((id) => UUID.test(id) && id.startsWith(q)).sort();
+  const prefixOf = () => [...new Set(known)].filter((id) => UUID.test(id) && id.startsWith(q)).sort();
+  if (UUID.test(q)) return q;
+  if (DEVIN_SESSION_ID.test(q)) {
+    // 全部 a-f のハイフン入りの UUID の先頭は Devin の形にも当たる。手元の UUID に当たるなら黙ってどちらかに書かない
+    const clash = prefixOf();
+    if (clash.length) throw new Error(`${idOrPrefix} is the prefix of ${clash.join(", ")} and also a Devin session id: give the full id`);
+    return q;
+  }
+  const hits = prefixOf();
   if (hits.length === 0) throw new NoLocalSession(idOrPrefix);
   if (hits.length > 1) throw new Error(`${idOrPrefix} matches ${hits.length} sessions: ${hits.join(", ")}`);
   return hits[0]!;
