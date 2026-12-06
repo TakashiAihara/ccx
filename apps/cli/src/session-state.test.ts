@@ -505,6 +505,40 @@ describe("ccx session (the CLI itself, no center, no store)", () => {
     expect([prefix.code, prefix.err]).toEqual([0, expect.stringContaining(`${other}: declared state could not be read`)]);
   });
 
+  test("a Devin CLI session id is written and read like a full id, without enumerating (#373)", async () => {
+    // 印の読めない別の session。列挙するとその警告が stderr に出る
+    const other = "9e8d7c6b-5a49-4382-9172-6b5a4c3d2e1f";
+    await mkdir(join(homeA, "sessions", other), { recursive: true });
+    await Bun.write(join(homeA, "sessions", other, "meta"), "not a dir");
+    const label = await run(["label", "--", "x", "Some-Slug"]);
+    expect([label.code, label.err]).toEqual([0, ""]);
+    expect((await run(["role", "impl", "some-slug"])).code).toBe(0);
+    expect(await readDeclared("some-slug", homeA)).toEqual({ ...EMPTY_DECLARED, label: "x", role: "impl", labelHistory: h("x") });
+    expect((await run(["status", "some-slug"])).out).toMatch(/role\s+impl/);
+    // CLAUDE_CODE_SESSION_ID 越しでも同じ規則で通る
+    // env 越しも列挙しない (読めない印の警告が出ない)
+    const env = await run(["task", "kaneo ccx#122"], { CLAUDE_CODE_SESSION_ID: "Some-Slug" });
+    expect([env.code, env.err]).toEqual([0, ""]);
+    expect((await readDeclared("some-slug", homeA)).task).toBe("kaneo ccx#122");
+
+    // 手元の UUID の先頭にも当たる Devin の形は、どちらにも書かずに止まる
+    const hex = "deadbeef-cafe-4000-8000-000000000001";
+    await seed(homeA, hex);
+    const clash = await run(["label", "y", "deadbeef-cafe"]);
+    expect(clash.code).toBe(1);
+    expect(clash.err).toMatch(/give the full UUID/);
+    // 大文字の引数も、CLAUDE_CODE_SESSION_ID 越しも同じく止まる
+    for (const r of [
+      await run(["label", "y", "DEADBEEF-CAFE"]),
+      await run(["label", "y"], { CLAUDE_CODE_SESSION_ID: "deadbeef-cafe" }),
+      await run(["label", "y"], { CLAUDE_CODE_SESSION_ID: "DEADBEEF-CAFE" }),
+    ]) {
+      expect([r.code, r.err]).toEqual([1, expect.stringMatching(/give the full UUID/)]);
+    }
+    expect((await readDeclared("deadbeef-cafe", homeA)).label).toBe("");
+    expect((await readDeclared(hex, homeA)).label).toBe("");
+  });
+
   test("meta set key / key=value / unset write meta/<key>; bad keys stop before writing", async () => {
     await seed(homeA, SID);
     for (const k of ["..", "a/b", "=x", ".x", "Done"]) {
@@ -639,6 +673,14 @@ describe("ccx session with a center: marks are reported as events, and session l
     expect(last.label).toBe("again");
     expect("labelHistory" in last).toBe(false);
     expect((await readDeclared(SID, homeA)).labelHistory.length).toBeGreaterThan(0);
+
+    // A Devin CLI id (#373) is reported the same way: the center takes it, there is no confirmation note
+    const devin = await run(["label", "D", "some-slug"]);
+    expect([devin.code, devin.err]).toEqual([0, ""]);
+    const ids = listEvents(db, { includePayload: true, limit: 50 })
+      .filter((e) => e.producer === 2)
+      .map((e) => JSON.parse(new TextDecoder().decode(e.payload!)).session_id as string);
+    expect(ids).toContain("some-slug");
   });
 
   test("mark with many ids reports each session written, once; a broken setting is said once (#144)", async () => {

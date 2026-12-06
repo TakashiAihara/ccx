@@ -13,6 +13,8 @@ import {
   flagsOf,
   holdsDeclared,
   isEmptyDeclared,
+  couldBeUuidPrefix,
+  isSessionId,
   markedSessionIds,
   normalizeDeclared,
   readDeclared,
@@ -370,5 +372,48 @@ describe("session-state: local files under ~/.claude/sessions/<id>/", () => {
     expect(() => resolveSessionId("ffffffff", [SID])).toThrow(/no local session/);
     // 完全な id は手元に無くても通す (印は transcript より前に付けることがある)
     expect(resolveSessionId(other, [])).toBe(other);
+  });
+
+  test("a Devin CLI session id (word-word) is a full id: resolved as itself, never a prefix candidate (#373)", async () => {
+    // 印のある Devin の id も先頭一致の候補 (markedSessionIds) には入らない
+    await writeDeclared("aback-ring", { label: "x" }, home);
+    await writeDeclared(SID, { archived: true }, home);
+    expect(await markedSessionIds(home)).toEqual([SID]);
+
+    // 手元に無くても、別の Devin id の先頭に当たっても、それ自身
+    expect(resolveSessionId("brave-shape", [])).toBe("brave-shape");
+    expect(resolveSessionId("aback-ring", ["aback-ring", "aback-ringer"])).toBe("aback-ring");
+    expect(resolveSessionId("a-" + "b".repeat(126), [])).toBe("a-" + "b".repeat(126));
+    expect(resolveSessionId("Aback-Ring", [])).toBe("aback-ring");
+    // 一語は Devin の id ではない: 今までどおり先頭一致 (UUID の先頭として)
+    expect(() => resolveSessionId("aback", ["aback-ring"])).toThrow(/no local session/);
+    // 区切り・数字・3 語以上・長すぎるものは id にならない (パスに使う)
+    for (const bad of ["../etc", "-slug", "a--b", "ab12-cd", "aback-ring-x", "a-" + "b".repeat(127)]) {
+      expect(() => resolveSessionId(bad, [])).toThrow(/no local session/);
+    }
+    expect(isSessionId("Some-Slug")).toBe(true);
+    expect(isSessionId("aback-ring-x")).toBe(false);
+    expect(() => resolveSessionId("aback-", [])).toThrow(/no local session/);
+    expect(() => resolveSessionId("some-slug/x", [])).toThrow(/no local session/);
+    expect(() => resolveSessionId("../x-y", [])).toThrow(/no local session/);
+    // 全部 a-f の UUID の先頭は Devin の形にも当たる: 手元の UUID に当たれば止まる、当たらなければ Devin の id
+    const hex = "deadbeef-cafe-4000-8000-000000000001";
+    expect(() => resolveSessionId("deadbeef-cafe", [hex, "aback-ring"])).toThrow(/prefix of deadbeef-cafe-4000-8000-000000000001 and also a Devin session id/);
+    expect(() => resolveSessionId("deadbeef-ca", [hex])).toThrow(/give the full UUID/);
+    expect(resolveSessionId("deadbeef-cafe", ["deadbeef-0000-4000-8000-000000000001"])).toBe("deadbeef-cafe");
+    // UUID しか扱わない呼び手 (resume) では、Devin の形も UUID の先頭として解く
+    expect(resolveSessionId("deadbeef-cafe", [hex], { devin: false })).toBe(hex);
+    expect(() => resolveSessionId("aback-ring", [hex], { devin: false })).toThrow(/no local session/);
+    expect(couldBeUuidPrefix("deadbeef-cafe")).toBe(true);
+    expect(couldBeUuidPrefix("deadbeef")).toBe(true);
+    expect(couldBeUuidPrefix("DEADBEEF-CAFE")).toBe(true);
+    expect(couldBeUuidPrefix("dead-beef")).toBe(false);
+    expect(couldBeUuidPrefix("dead-bee")).toBe(false);
+    expect(couldBeUuidPrefix("deadbeef-cafe-4000-8000a")).toBe(false);
+    expect(couldBeUuidPrefix("deadbeef-cafe-4000-8000-")).toBe(true);
+    expect(couldBeUuidPrefix("deadbeef-cafe-")).toBe(true);
+    expect(couldBeUuidPrefix("deadbeef-cafg")).toBe(false);
+    expect(couldBeUuidPrefix("")).toBe(false);
+    expect(couldBeUuidPrefix(hex)).toBe(false);
   });
 });

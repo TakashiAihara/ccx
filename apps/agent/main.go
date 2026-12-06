@@ -396,7 +396,7 @@ func cmdChannel() int {
 // some other way.
 func cmdStatus(args []string) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	sid := fs.String("session", "", "Claude Code session id")
+	sid := fs.String("session", "", "Claude Code or Devin CLI session id")
 	// Accepted and ignored: JSON is the only output. Callers (statusline) spell
 	// the format they rely on, so a later human-readable default does not break them.
 	fs.Bool("json", false, "print JSON (currently the only output; accepted so callers can say so)")
@@ -407,7 +407,7 @@ func cmdStatus(args []string) int {
 	// Checked here, not left to serve: a caller's mistake must read the same
 	// (exit 2) whether or not serve is up.
 	if !api.ValidSessionID(*sid) {
-		fmt.Fprintf(os.Stderr, "ccx-agent status: --session %q is not a Claude Code session id\n", *sid)
+		fmt.Fprintf(os.Stderr, "ccx-agent status: --session %q is not a session id\n", *sid)
 		return 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)

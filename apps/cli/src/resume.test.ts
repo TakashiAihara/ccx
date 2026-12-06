@@ -524,6 +524,17 @@ test("CLI: 開く前に止めたら exit 1 で、herdr を呼ばない", async (
   expect(r.stderr).not.toContain("called");
 });
 
+test("CLI: Devin の id の形の引数も UUID の先頭として解く (resume は UUID しか開かない、#373)", async () => {
+  const hex = "deadbeef-cafe-4000-8000-000000000001";
+  await transcript(hex);
+  await writeDeclared(hex, { archived: true }, home);
+  // archived で止まる = 先頭一致で hex に解けている (Devin の id としては止まらない)。herdr は呼ばない
+  const r = await cli(["deadbeef-cafe", "--json"], `echo called >&2; exit 9`);
+  expect(r.code).toBe(1);
+  expect(JSON.parse(r.stdout).error).toContain("archived");
+  expect(r.stderr).not.toContain("called");
+});
+
 test("CLI: --machine で center が設定されていなければ exit 3 で、--json も 3 と言う", async () => {
   const r = await cli([ID, "--machine", "elsewhere", "--json"], `echo called >&2`, { CCX_HUB_URL: "", XDG_CONFIG_HOME: join(home, "xdg") });
   expect(r.code).toBe(3);

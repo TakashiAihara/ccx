@@ -20,7 +20,8 @@ import {
   resolveSessionId,
   runningSessionIds,
   TranscriptClient,
-  UUID,
+  couldBeUuidPrefix,
+  isSessionId,
   writeDeclared,
   type DeclaredState,
   type Lifecycle,
@@ -57,8 +58,9 @@ async function knownIds(home: string): Promise<string[]> {
 async function target(idOrPrefix: string | undefined, home: string, store: TranscriptClient | null = null): Promise<string> {
   if (idOrPrefix) {
     try {
-      // 完全な id なら列挙しない (2,353 session で 1 回 0.3〜0.4 s。auto-label が毎 prompt で呼ぶ。#177)
-      return resolveSessionId(idOrPrefix, UUID.test(idOrPrefix) ? [] : await knownIds(home));
+      // 完全な id なら列挙しない (2,353 session で 1 回 0.3〜0.4 s。auto-label が毎 prompt で呼ぶ。#177)。
+      // ただし UUID の先頭にもなる Devin の形は、手元の UUID と衝突しないかを見るために列挙する
+      return resolveSessionId(idOrPrefix, await candidates(idOrPrefix, home));
     } catch (e) {
       if (!(e instanceof NoLocalSession) || !store) throw e;
       const id = await store.resolve(idOrPrefix.toLowerCase()).catch(() => null);
@@ -68,9 +70,14 @@ async function target(idOrPrefix: string | undefined, home: string, store: Trans
   }
   const own = process.env.CLAUDE_CODE_SESSION_ID;
   if (!own) throw new Error("give a session id, or run inside a Claude Code session (CLAUDE_CODE_SESSION_ID)");
-  // 引数と同じ規則で通す (小文字化 + UUID 検証)。UUID でない値をパスに使わない
-  if (!UUID.test(own)) throw new Error(`CLAUDE_CODE_SESSION_ID is not a session id: ${own}`);
-  return own.toLowerCase();
+  // 引数と同じ規則で通す (session id 検証 + 衝突の確認 + 小文字化)。id でない値をパスに使わない
+  if (!isSessionId(own)) throw new Error(`CLAUDE_CODE_SESSION_ID is not a session id: ${own}`);
+  return resolveSessionId(own, await candidates(own, home));
+}
+
+/** resolveSessionId に渡す手元の id。先頭一致は UUID にしか当たらないので、UUID の先頭になりえない id (完全な UUID を含む) なら空 */
+async function candidates(id: string, home: string): Promise<string[]> {
+  return couldBeUuidPrefix(id) ? await knownIds(home) : [];
 }
 
 /**

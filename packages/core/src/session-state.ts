@@ -359,6 +359,18 @@ export async function writeDeclared(sessionId: string, patch: DeclaredPatch, hom
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
+ * Devin CLI の id はそれ自体が完全な id で、別 session の prefix としては扱わない。2 語に限るのは、1 ホストの
+ * 1,124 件 (2026-12) がすべて 2 語で、語を増やすほど打ち間違い (`fix-ci-now`) が id として通るため。
+ * 長さの上限はファイル名に収めるため (apps/agent/internal/api/api.go が同じ規則を写している。変えるなら両方)
+ */
+export const DEVIN_SESSION_ID = /^(?!.{129})[a-z]+-[a-z]+$/i;
+export const isSessionId = (id: string) => UUID.test(id) || DEVIN_SESSION_ID.test(id);
+
+/** UUID の先頭になりうる形か (`deadbeef-cafe` は Devin の形にも当たる)。位置ごとに 16 進とハイフンを見る */
+export const couldBeUuidPrefix = (q: string) =>
+  q.length > 0 && q.length < 36 && [...q].every((c, i) => ([8, 13, 18, 23].includes(i) ? c === "-" : /[0-9a-f]/i.test(c)));
+
+/**
  * この machine が、その session の宣言状態を持っているか。宣言を 1 度でも書いた (全部
  * 外した後も含む) か、印が 1 つでもある (label は ccx を通さず書かれていることがある: claude-config#966 より前の hook) とき。
  * 持っているなら、保存先の写しで上書きも補完もしない
@@ -369,13 +381,14 @@ export async function holdsDeclared(sessionId: string, home = claudeHome()): Pro
 }
 
 /**
- * 印が 1 つでも立っている session の id (transcript の有無は問わない)。ディレクトリが
+ * 印が 1 つでも立っている session の UUID (transcript の有無は問わない。Devin の id は先頭一致の候補にならないので数えない)。ディレクトリが
  * あるだけでは数えない: 印を外した後や、Claude Code 自身が置くファイル (label の履歴
  * 等) で空のディレクトリが残るため。印が読めない session も含める (prefix 解決の候補として)
  */
 export async function markedSessionIds(home = claudeHome()): Promise<string[]> {
   let names: string[];
   try {
+    // 先頭一致の候補を集めるためのもので、Devin の id は候補にならない (resolveSessionId)
     names = (await readdir(join(home, "sessions"))).filter((n) => UUID.test(n));
   } catch {
     return [];
@@ -395,14 +408,26 @@ export async function markedSessionIds(home = claudeHome()): Promise<string[]> {
 }
 
 /**
- * 完全な id はそのまま。先頭一致は known の中で一意なときだけ通す。
- * 曖昧なら止まる (別の session に印を付けない)
+ * 完全な id (UUID か Devin の id) はそのまま。先頭一致は known の UUID の中で一意なときだけ通す。
+ * 曖昧なら止まる (別の session に印を付けない)。devin: false なら Devin の id を受けず、その形も UUID の先頭として解く
  */
-export function resolveSessionId(idOrPrefix: string, known: Iterable<string>): string {
+export function resolveSessionId(idOrPrefix: string, known: Iterable<string>, { devin = true } = {}): string {
   // Claude Code の id は小文字。大文字で受けても同じ session を指す (Linux では別のディレクトリになる)
   const q = idOrPrefix.toLowerCase();
+  const prefixOf = () => [...new Set(known)].filter((id) => UUID.test(id) && id.startsWith(q)).sort();
   if (UUID.test(q)) return q;
-  const hits = [...new Set(known)].filter((id) => id.startsWith(q)).sort();
+  // devin: false は UUID しか扱わない呼び手 (resume) 用。Devin の形も UUID の先頭としてだけ読む
+  if (devin && DEVIN_SESSION_ID.test(q)) {
+    // 全部 a-f のハイフン入りの UUID の先頭は Devin の形にも当たる。手元の UUID に当たるなら黙ってどちらかに書かない
+    const clash = prefixOf();
+    if (clash.length) {
+      throw new Error(
+        `${idOrPrefix} is the prefix of ${clash.join(", ")} and also a Devin session id: give the full UUID (this Devin id cannot be named while that session is here)`,
+      );
+    }
+    return q;
+  }
+  const hits = prefixOf();
   if (hits.length === 0) throw new NoLocalSession(idOrPrefix);
   if (hits.length > 1) throw new Error(`${idOrPrefix} matches ${hits.length} sessions: ${hits.join(", ")}`);
   return hits[0]!;

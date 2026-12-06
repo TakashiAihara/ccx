@@ -237,7 +237,7 @@ func TestIntegration_StatusClient(t *testing.T) {
 	}
 
 	// A malformed id is the caller's mistake (2), told apart from serve down (1).
-	bad := exec.Command(bin, "status", "--session", "not-an-id")
+	bad := exec.Command(bin, "status", "--session", "not_an_id")
 	bad.Env = env
 	if err := bad.Run(); err == nil || bad.ProcessState.ExitCode() != 2 {
 		t.Errorf("malformed id: %v, want exit 2", err)
@@ -262,7 +262,7 @@ func TestIntegration_StatusClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status: %v", err)
 	}
-	bad = exec.Command(bin, "status", "--session", "not-an-id")
+	bad = exec.Command(bin, "status", "--session", "not_an_id")
 	bad.Env = env
 	if err := bad.Run(); err == nil || bad.ProcessState.ExitCode() != 2 {
 		t.Errorf("malformed id with serve up: %v, want exit 2", err)
