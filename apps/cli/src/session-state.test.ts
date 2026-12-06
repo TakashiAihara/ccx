@@ -516,7 +516,9 @@ describe("ccx session (the CLI itself, no center, no store)", () => {
     expect(await readDeclared("some-slug", homeA)).toEqual({ ...EMPTY_DECLARED, label: "x", role: "impl", labelHistory: h("x") });
     expect((await run(["status", "some-slug"])).out).toMatch(/role\s+impl/);
     // CLAUDE_CODE_SESSION_ID 越しでも同じ規則で通る
-    expect((await run(["task", "kaneo ccx#122"], { CLAUDE_CODE_SESSION_ID: "Some-Slug" })).code).toBe(0);
+    // env 越しも列挙しない (読めない印の警告が出ない)
+    const env = await run(["task", "kaneo ccx#122"], { CLAUDE_CODE_SESSION_ID: "Some-Slug" });
+    expect([env.code, env.err]).toEqual([0, ""]);
     expect((await readDeclared("some-slug", homeA)).task).toBe("kaneo ccx#122");
 
     // 手元の UUID の先頭にも当たる Devin の形は、どちらにも書かずに止まる
@@ -526,7 +528,11 @@ describe("ccx session (the CLI itself, no center, no store)", () => {
     expect(clash.code).toBe(1);
     expect(clash.err).toMatch(/give the full UUID/);
     // 大文字の引数も、CLAUDE_CODE_SESSION_ID 越しも同じく止まる
-    for (const r of [await run(["label", "y", "DEADBEEF-CAFE"]), await run(["label", "y"], { CLAUDE_CODE_SESSION_ID: "deadbeef-cafe" })]) {
+    for (const r of [
+      await run(["label", "y", "DEADBEEF-CAFE"]),
+      await run(["label", "y"], { CLAUDE_CODE_SESSION_ID: "deadbeef-cafe" }),
+      await run(["label", "y"], { CLAUDE_CODE_SESSION_ID: "DEADBEEF-CAFE" }),
+    ]) {
       expect([r.code, r.err]).toEqual([1, expect.stringMatching(/give the full UUID/)]);
     }
     expect((await readDeclared("deadbeef-cafe", homeA)).label).toBe("");

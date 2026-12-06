@@ -408,8 +408,8 @@ export async function markedSessionIds(home = claudeHome()): Promise<string[]> {
 }
 
 /**
- * 完全な id はそのまま。先頭一致は known の中で一意なときだけ通す。
- * 曖昧なら止まる (別の session に印を付けない)
+ * 完全な id (UUID か Devin の id) はそのまま。先頭一致は known の UUID の中で一意なときだけ通す。
+ * 曖昧なら止まる (別の session に印を付けない)。devin: false なら Devin の id を受けず、その形も UUID の先頭として解く
  */
 export function resolveSessionId(idOrPrefix: string, known: Iterable<string>, { devin = true } = {}): string {
   // Claude Code の id は小文字。大文字で受けても同じ session を指す (Linux では別のディレクトリになる)
@@ -422,7 +422,7 @@ export function resolveSessionId(idOrPrefix: string, known: Iterable<string>, { 
     const clash = prefixOf();
     if (clash.length) {
       throw new Error(
-        `${idOrPrefix} is the prefix of ${clash.join(", ")} and also a Devin session id: give the full UUID (this Devin id cannot be named by argument)`,
+        `${idOrPrefix} is the prefix of ${clash.join(", ")} and also a Devin session id: give the full UUID (this Devin id cannot be named while that session is here)`,
       );
     }
     return q;

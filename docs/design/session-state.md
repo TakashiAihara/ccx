@@ -183,8 +183,8 @@ UUID or a Devin CLI session id: two letter-only words joined by a hyphen, at mos
 `fix-ci-now` pass as ids). A Devin id is always a full id and never a prefix candidate (#373). An id that
 is both Devin-shaped and the prefix of a local UUID (`deadbeef-cafe`), as an argument or as
 `CLAUDE_CODE_SESSION_ID`, is refused: give the full UUID. A Devin session with such an id cannot be named
-by argument; its first word would have to be 8 letters from a-f. A UUID only the store knows is not
-checked. Only the declared state (`ccx session ...`, including `ccx session heartbeat`) and
+while that local UUID exists; it would need both words made of a-f letters, the first exactly 8 and the
+second at most 4. A UUID only the store knows is not checked. Only the declared state (`ccx session ...`, including `ccx session heartbeat`) and
 `ccx-agent status` accept Devin ids; transcripts, resume and ccx-agent's heartbeat concern take UUIDs, and
 resume reads a Devin-shaped argument as a UUID prefix. Ids are lowercased:
 Claude Code's are, and on Linux `0F9A…/archived` would be a different directory that `push` never
