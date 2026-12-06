@@ -358,6 +358,10 @@ export async function writeDeclared(sessionId: string, patch: DeclaredPatch, hom
 /** 8-4-4-4-12。Claude Code の session id はこの形 (小文字で書かれる) */
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Devin CLI の id はそれ自体が完全な id で、別 session の prefix としては扱わない */
+export const DEVIN_SESSION_ID = /^[a-z]+(-[a-z]+)+$/;
+export const isSessionId = (id: string) => UUID.test(id) || DEVIN_SESSION_ID.test(id);
+
 /**
  * この machine が、その session の宣言状態を持っているか。宣言を 1 度でも書いた (全部
  * 外した後も含む) か、印が 1 つでもある (label は ccx を通さず書かれていることがある: claude-config#966 より前の hook) とき。
@@ -376,7 +380,7 @@ export async function holdsDeclared(sessionId: string, home = claudeHome()): Pro
 export async function markedSessionIds(home = claudeHome()): Promise<string[]> {
   let names: string[];
   try {
-    names = (await readdir(join(home, "sessions"))).filter((n) => UUID.test(n));
+    names = (await readdir(join(home, "sessions"))).filter((n) => isSessionId(n));
   } catch {
     return [];
   }
@@ -401,8 +405,8 @@ export async function markedSessionIds(home = claudeHome()): Promise<string[]> {
 export function resolveSessionId(idOrPrefix: string, known: Iterable<string>): string {
   // Claude Code の id は小文字。大文字で受けても同じ session を指す (Linux では別のディレクトリになる)
   const q = idOrPrefix.toLowerCase();
-  if (UUID.test(q)) return q;
-  const hits = [...new Set(known)].filter((id) => id.startsWith(q)).sort();
+  if (isSessionId(q)) return q;
+  const hits = [...new Set(known)].filter((id) => UUID.test(id) && id.startsWith(q)).sort();
   if (hits.length === 0) throw new NoLocalSession(idOrPrefix);
   if (hits.length > 1) throw new Error(`${idOrPrefix} matches ${hits.length} sessions: ${hits.join(", ")}`);
   return hits[0]!;

@@ -36,8 +36,8 @@ import (
 	"github.com/TakashiAihara/ccx/packages/proto/gen/go/ccx/v1/ccxv1connect"
 )
 
-// sessionID is the shape Claude Code gives a session. The id becomes a path.
-var sessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+// sessionID is the shape Claude Code or Devin CLI gives a session. The id becomes a path.
+var sessionID = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z]+(-[a-z]+)+)$`)
 
 // ValidSessionID says whether id has that shape.
 func ValidSessionID(id string) bool { return sessionID.MatchString(id) }
@@ -91,7 +91,7 @@ func (s *Server) Wake(_ context.Context, _ *connect.Request[ccxv1.WakeRequest]) 
 func (s *Server) GetSessionStatus(_ context.Context, req *connect.Request[ccxv1.GetSessionStatusRequest]) (*connect.Response[ccxv1.GetSessionStatusResponse], error) {
 	sid := req.Msg.GetSessionId()
 	if !sessionID.MatchString(sid) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("session_id %q is not a Claude Code session id", sid))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("session_id %q is not a session id", sid))
 	}
 	asked := req.Msg.GetClaudeHome()
 	if s.Remote || !filepath.IsAbs(asked) {
