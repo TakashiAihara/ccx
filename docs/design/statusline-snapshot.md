@@ -35,7 +35,7 @@ sequenceDiagram
 
 - One call per render, as today. The call carries the statusline input and returns the session snapshot. Everything else is already in memory; the handler forks nothing.
 - No network on the render path and none on the agents pane path. The view never asks the center: center probe readings reach it only through what the local ccx-agent last pulled. When the center is down, the statusline and the pane still draw what the local ccx-agent holds, and center probe readings show their age.
-- While ccx-agent runs, files under `~/.claude/sessions/<id>/` are written by it only. Hooks and the ccx CLI send values over the unix socket; ccx-agent keeps writing the files so a restart, the reaper and older readers still find them. With no ccx-agent, the CLI writes the files itself, as today (`scope.md`: the local thing works with the central pieces absent).
+- While ccx-agent runs, ccx's declared-state files under `~/.claude/sessions/<id>/` (`session-state.md`) are written by it only. Other files there (a hook's own, such as a label history) are not ccx's and are left alone. Hooks and the ccx CLI send values over the unix socket; ccx-agent keeps writing the files so a restart, the reaper and older readers still find them. With no ccx-agent, the CLI writes the files itself, as today (`scope.md`: the local thing works with the central pieces absent).
 
 ## Routes
 
@@ -213,6 +213,7 @@ scope = "machine"
 - `scope.md` lists ccx-agent's verbs as COLLECT, START and CARRY. A probe is COLLECT: it gathers a fact and forwards it without deciding anything from it. What is new is that ccx-agent starts the gathering process itself instead of receiving it from a hook.
 - It is a concern of its own (`probe`, ADR 0002): inert with no `[[probe]]` table, so on by default does nothing.
 - The center gains an executor for the center host's own config. It runs nothing an agent sends.
+- Center probe readings go to every agent that the center accepts. A center shared by several users shares them too, so a probe that reads one user's account belongs in that user's agent probes, not on a shared center.
 
 ## What the center keeps
 
