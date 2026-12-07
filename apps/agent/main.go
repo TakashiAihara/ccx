@@ -9,6 +9,7 @@
 //	ccx-agent channel  per session: the MCP channel server Claude Code spawns
 //	                   over stdio. Pushes what serve sends it (docs/design/heartbeat.md).
 //	ccx-agent status   ask the running serve about one session (AgentService).
+//	ccx-agent render   the same for a statusline, with its input on stdin (SessionService).
 //
 // In #90 only the collect concern is built (hooks → center). Carry (#23) and
 // persistence (#20) slot into the same runner when built.
@@ -69,6 +70,8 @@ func run(args []string) int {
 		return cmdChannel()
 	case "status":
 		return cmdStatus(args[1:])
+	case "render":
+		return cmdRender(args[1:], os.Stdin)
 	case "version", "--version":
 		fmt.Println(version)
 		return 0
@@ -428,6 +431,51 @@ func cmdStatus(args []string) int {
 	return 0
 }
 
+// maxRenderInput bounds what render reads from stdin, so a pipe that never ends
+// does not grow the request without limit.
+const maxRenderInput = 64 << 10
+
+// cmdRender hands the statusline's stdin to the running serve and prints what
+// it answers. As with status, serve down prints nothing on stdout and exits 1.
+func cmdRender(args []string, stdin io.Reader) int {
+	fs := flag.NewFlagSet("render", flag.ContinueOnError)
+	sid := fs.String("session", "", "Claude Code or Devin CLI session id")
+	timeout := fs.Duration("timeout", 500*time.Millisecond, "give up after this long")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if !api.ValidSessionID(*sid) {
+		fmt.Fprintf(os.Stderr, "ccx-agent render: --session %q is not a session id\n", *sid)
+		return 2
+	}
+	// One byte past the limit tells exactly the limit from more.
+	in, err := io.ReadAll(io.LimitReader(stdin, maxRenderInput+1))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ccx-agent render: reading stdin: %v\n", err)
+		return 1
+	}
+	if len(in) > maxRenderInput {
+		fmt.Fprintf(os.Stderr, "ccx-agent render: stdin is over %d bytes\n", maxRenderInput)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+	res, err := api.SessionClient(config.APISocket()).Render(ctx, connect.NewRequest(&ccxv1.RenderRequest{
+		SessionId: *sid, ClaudeHome: os.Getenv("CLAUDE_CONFIG_DIR"), StatuslineInput: string(in),
+	}))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ccx-agent render: %v\n", err)
+		return 1
+	}
+	b, err := protojson.MarshalOptions{EmitUnpopulated: true}.Marshal(res.Msg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ccx-agent render: %v\n", err)
+		return 1
+	}
+	fmt.Println(string(b))
+	return 0
+}
+
 func claudeHome() string {
 	if h := os.Getenv("CLAUDE_CONFIG_DIR"); h != "" {
 		return h
@@ -448,6 +496,9 @@ usage:
   ccx-agent channel  the per-session MCP channel server (spawned by Claude Code)
   ccx-agent status --session <id> [--json]
                      ask the running serve about one session; prints JSON
+  ccx-agent render --session <id> [--timeout <dur>]
+                     read the statusline's JSON from stdin (at most 64 KiB), ask the
+                     running serve about the session; prints JSON
   ccx-agent version  print the version
 
 ccx-agent runs as your user, never root. See docs for the systemd user unit.

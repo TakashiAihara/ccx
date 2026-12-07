@@ -8,11 +8,13 @@
 //
 // The unix socket also serves MessageService, the one service that writes: it
 // types into other sessions, so the TCP listener never serves it (message.proto).
+// SessionService is unix-only as well (session.proto).
 package api
 
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -93,11 +95,37 @@ func (s *Server) Wake(_ context.Context, _ *connect.Request[ccxv1.WakeRequest]) 
 }
 
 func (s *Server) GetSessionStatus(_ context.Context, req *connect.Request[ccxv1.GetSessionStatusRequest]) (*connect.Response[ccxv1.GetSessionStatusResponse], error) {
-	sid := req.Msg.GetSessionId()
-	if !ValidSessionID(sid) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("session_id %q is not a session id", sid))
+	declared, hb, err := s.sessionState(req.Msg.GetSessionId(), req.Msg.GetClaudeHome())
+	if err != nil {
+		return nil, err
 	}
-	asked := req.Msg.GetClaudeHome()
+	out := &ccxv1.GetSessionStatusResponse{
+		Declared:  declared,
+		Heartbeat: hb,
+		Collect:   &ccxv1.CollectStatus{},
+	}
+	if s.Collect != nil {
+		st, err := s.Collect.Status()
+		c := out.Collect
+		c.Enabled, c.CenterConfigured, c.Pending = true, st.CenterConfigured, uint32(st.Pending)
+		if err != nil {
+			// A spool problem is collect's, not the session's: say so here and keep
+			// the rest of the answer. A partial count means nothing (agent.proto).
+			c.SpoolError, c.Pending = err.Error(), 0
+		}
+		c.LastForwardedAt, c.LastErrorAt, c.LastError = ts(st.LastForwarded), ts(st.LastErrorAt), st.LastError
+	}
+	return connect.NewResponse(out), nil
+}
+
+// sessionState is what GetSessionStatus and Render share: the declared state and
+// the heartbeat's view of one session, read from the home the asker named, or the
+// registered channel's, or the agent's own.
+func (s *Server) sessionState(sid, askedHome string) (*ccxv1.SessionState, *ccxv1.HeartbeatStatus, error) {
+	if !ValidSessionID(sid) {
+		return nil, nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("session_id %q is not a session id", sid))
+	}
+	asked := askedHome
 	if s.Remote || !filepath.IsAbs(asked) {
 		asked = ""
 	}
@@ -116,31 +144,33 @@ func (s *Server) GetSessionStatus(_ context.Context, req *connect.Request[ccxv1.
 
 	declared, hbDeclared, err := ReadDeclared(filepath.Join(home, "sessions", sid))
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+		return nil, nil, connect.NewError(connect.CodeInternal, err)
 	}
-	out := &ccxv1.GetSessionStatusResponse{
-		Declared:  declared,
-		Heartbeat: &ccxv1.HeartbeatStatus{Declared: hbDeclared},
-		Collect:   &ccxv1.CollectStatus{},
-	}
+	h := &ccxv1.HeartbeatStatus{Declared: hbDeclared}
 	if s.Heartbeat != nil {
-		h := out.Heartbeat
 		h.Enabled, h.Listening, h.Wanted, h.Registered, h.Sent = true, hb.Listening, hb.Wanted, hb.Registered, uint32(hb.Sent)
 		h.NextAt, h.LastSentAt = ts(hb.Next), ts(hb.LastSent)
 		h.IdleReason, h.BeatsSinceReal = hb.IdleReason, uint32(hb.BeatsSinceReal)
 	}
-	if s.Collect != nil {
-		st, err := s.Collect.Status()
-		c := out.Collect
-		c.Enabled, c.CenterConfigured, c.Pending = true, st.CenterConfigured, uint32(st.Pending)
-		if err != nil {
-			// A spool problem is collect's, not the session's: say so here and keep
-			// the rest of the answer. A partial count means nothing (agent.proto).
-			c.SpoolError, c.Pending = err.Error(), 0
-		}
-		c.LastForwardedAt, c.LastErrorAt, c.LastError = ts(st.LastForwarded), ts(st.LastErrorAt), st.LastError
+	return declared, h, nil
+}
+
+// Render answers SessionService (unix socket only). statusline_input is checked
+// to be a JSON object and then dropped: nothing in it is read or stored.
+func (s *Server) Render(_ context.Context, req *connect.Request[ccxv1.RenderRequest]) (*connect.Response[ccxv1.RenderResponse], error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(req.Msg.GetStatuslineInput()), &obj); err != nil || obj == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("statusline_input is not a JSON object"))
 	}
-	return connect.NewResponse(out), nil
+	declared, hb, err := s.sessionState(req.Msg.GetSessionId(), req.Msg.GetClaudeHome())
+	if err != nil {
+		return nil, err
+	}
+	served := []string{"declared"}
+	if s.Heartbeat != nil {
+		served = append(served, "heartbeat")
+	}
+	return connect.NewResponse(&ccxv1.RenderResponse{Served: served, Declared: declared, Heartbeat: hb}), nil
 }
 
 func ts(t time.Time) *timestamppb.Timestamp {
@@ -254,6 +284,11 @@ func (c *Concern) run(ctx context.Context) error {
 		if local && s.Messages != nil {
 			// A message body is free text, so it gets more room than the status asks.
 			mux.Handle(ccxv1connect.NewMessageServiceHandler(s.Messages, connect.WithReadMaxBytes(1<<20)))
+		}
+		if local {
+			// Twice the 64 KiB `ccx-agent render` reads from stdin, so the session id,
+			// the home and the framing around an input the CLI let through always fit.
+			mux.Handle(ccxv1connect.NewSessionServiceHandler(s, connect.WithReadMaxBytes(128<<10)))
 		}
 		return mux
 	}
@@ -404,6 +439,11 @@ func RequireBearer(token string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// SessionClient is a SessionService client over the unix socket.
+func SessionClient(socketPath string) ccxv1connect.SessionServiceClient {
+	return ccxv1connect.NewSessionServiceClient(unixHTTP(socketPath), "http://ccx-agent")
 }
 
 // UnixClient is an AgentService client over the unix socket.
