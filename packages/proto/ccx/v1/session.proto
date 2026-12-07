@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package ccx.v1;
+
+import "ccx/v1/agent.proto";
+import "ccx/v1/fleet.proto";
+
+// statusline が 1 回の問い合わせで必要な値を ccx-agent から受け取る口。
+//
+// unix socket でだけ serve する。この service には後で書き込みを伴う RPC を足すので、
+// TCP の listener (API token を持つ別ホストの呼び手が届く) に書き込みを出さないために、
+// service ごと TCP に載せない。
+service SessionService {
+  // 1 session の statusline に要る値を返す。読むだけで、何も保存しない。
+  rpc Render(RenderRequest) returns (RenderResponse);
+}
+
+message RenderRequest {
+  // Claude Code または Devin CLI の session id。GetSessionStatusRequest.session_id と同じ規則。
+  string session_id = 1;
+  // GetSessionStatusRequest.claude_home と同じ扱い (空または相対なら agent の既定、
+  // channel が登録済みならその home が優先)。
+  string claude_home = 2;
+  // Claude Code が statusline に渡した JSON。文字列のまま受け取り、この版の ccx は中身を解釈しない。
+  // JSON のオブジェクトでなければ拒否する。
+  string statusline_input = 3;
+}
+
+message RenderResponse {
+  // この ccx-agent が埋めた snapshot の部品の名前。statusline が古い agent にも新しい agent にも
+  // 話しかけるので、名前が無い部品は statusline が自分で取る必要がある、と分かるようにする。
+  repeated string served = 1;
+  SessionState declared = 2;
+  HeartbeatStatus heartbeat = 3;
+}
