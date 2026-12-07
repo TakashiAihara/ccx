@@ -37,7 +37,7 @@ believed.
 - **declared state** — what a person or the session recorded about it: the flag `archived`, a
   `label`, a `task`, a `role`, a `heartbeat` override and `metadata` (`DeclaredState`). Local files under
   `~/.claude/sessions/<id>/`; `state.json` in the store.
-- **flag** — a boolean in the declared state. There is one, `archived` (#135).
+- **flag** — a boolean in the declared state: `archived` (#135) and `pinned` (`session-state.md`).
 - **metadata** — the user's own key/value pairs in the declared state (`meta/<key>`, #165). ccx
   carries them and gives the keys no meaning; a key with an empty value is still set. A
   metadata key with no value is not a flag: flags are defined by ccx, metadata keys by the user.
@@ -75,6 +75,12 @@ believed.
 - **relay (message)** — carrying a message to another machine's ccx-agent through the center
   (`MessageRelayService` in `message.proto`, the `relay_messages` table, `apps/agent/internal/message/relay.go`).
   The sender's ccx-agent puts it; the receiver's claims it once and reports the acks.
+- **statusline input** — the JSON Claude Code writes to the statusline command's stdin (model, context use, rate limits, ...). Some fields (rate limits, context window size, fast mode, cost, output style) are in nothing else; other fields are also in hooks or the transcript (`docs/design/measurements/hooks-statusline-fields.md`). Planned as an input to ccx-agent (`docs/design/statusline-snapshot.md`).
+- **session snapshot** — what ccx-agent's render call returns for one session: declared values, built-in values, probe readings and the latest statusline input. Not the store's per-push snapshot (`transcript-store.md`). Planned, not built.
+- **probe** — a command the user configures for ccx-agent, or on the center host for the center, to run on an interval (`[[probe]]`, `docs/design/statusline-snapshot.md`). Not the `collect` concern, which forwards hook events and runs nothing. Planned, not built.
+- **probe reading** — one probe's last successful output, kept under the probe's key with when it was taken. ccx gives it no meaning, like `metadata`. Prose says "probe reading", not bare "reading". Planned, not built.
+- **route** — how a value first reaches ccx-agent: *declared* (a hook or the ccx CLI sends it), *statusline input*, *built-in* (ccx-agent fetches it with what ccx already depends on), *agent probe*, *center probe*, or *view-local* (the statusline keeps it and ccx-agent never sees it) (`docs/design/statusline-snapshot.md`). Named by the way in; the way out is the same for all but view-local, which never leaves the statusline. The *declared* route carries declared state plus hook-sent values such as a session's activity. Planned, not built.
+- **agent probe** vs **center probe** — a probe run by ccx-agent on a machine vs one run by the center on its own host and pulled by agents. Bare "probe" means either.
 
 ## Repodirs
 

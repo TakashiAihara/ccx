@@ -1,0 +1,61 @@
+# What one statusline render costs, value by value
+
+Step 0 of `../statusline-snapshot.md`. Measured on 2026-12-07 on an 8-core Linux machine (bash 5.3.9) running 27 Claude Code processes, load average 5-13 during the runs, with claude-config's `statusline-command.sh` at its 2026-12-07 main.
+
+## Results
+
+- One render: 338-398 ms wall time without tracing (5 runs), 81-83 process starts (5 runs under `strace`).
+- Where the time goes, grouped by the value each line serves (mean of 5 traced runs, 383 ms in total; time spent inside a function is counted on the line that called it):
+
+| Value | ms per render | Route in the design |
+|---|---|---|
+| akapen reviews (`akapen list --session ... --json` and `jq`, every render) | 97.8 | agent probe (machine): one `akapen list` covers every session |
+| git (branch, status, ahead / behind, stash, remote) | 36.8 | built-in |
+| AI quota (read the cache, then `date` once per window to format reset times) | 32.2 | agent probe (machine) |
+| machine (load, CPU, memory, disk) | 20.0 | built-in |
+| GPU notebook state and usage (two caches) | 16.0 | center probe or agent probe |
+| Devin usage | 14.8 | agent probe (machine) |
+| login email and plan | 14.7 | built-in |
+| Remote Control state | 14.6 | agent probe (session) |
+| loaded channels | 13.2 | agent probe (session) |
+| drawing and everything not listed | 12.9 | view |
+| session counters (turns, renders, start) | 9.6 | declared / view-local |
+| declared state (`ccx-agent status` and its `jq`) | 9.2 | declared |
+| PR | 8.7 | agent probe (repo-branch) |
+| Claude status page and three cloud bill or credit sources (one cache each) | 5.0-8.3 each, 29.3 together | center probe |
+| statusline input parse (one `jq`) | 7.8 | statusline input |
+| session PSS | 7.5 | built-in |
+| cr usage | 7.1 | agent probe (repo) |
+| CI | 6.6 | agent probe (repo-branch) |
+| docker count | 6.5 | agent probe (machine) |
+| herdr push | 5.0 | ccx-agent sends to the pane |
+| cache countdown, human id, kaneo task | 3.3-4.1 each | statusline input / view-local / agent probe |
+| rate-limit reset times | 1.9, but not exercised: the input carried no rate limits | statusline input |
+
+- Reading a `bg_cached` value costs about 7 ms even when nothing is refreshed: `stat` for the age, `cat` for the value, `mkdir` for the lock when the age is past the TTL. 15 values go through it per render, about 100 ms in total. This cost is per value read, not per value fetched, so it stays until the values come from one call.
+- `akapen list` alone took 99 ms (123 ms with `--json`) when timed outside the statusline. The statusline's comment for it says 0.03 s, so it runs synchronously on every render.
+- `ccx-agent status --session <id> --json --timeout 500ms`, 40 calls on a live session at load average 5: 3-6 ms, median 4 ms, no failure. The 2 s seen at load average 30 (#189) did not recur at this load; it is not re-measured under heavy load here.
+
+## What it says for the design
+
+- About half of a render (akapen 98 ms and the `bg_cached` reads about 100 ms) is reading values that are already fetched elsewhere or could be. Serving them from ccx-agent's memory in one render call removes it. What is shown changes in one way: akapen's count becomes as old as its probe interval (1 minute) instead of live.
+- Values that ccx-agent will hold but that still need formatting (reset times) should come back in a form that needs no `date` per window, or the view formats them in-process (the Bun / TS statusline does).
+
+## How it was measured
+
+- Input: the payload `statusline-preview --json` builds for the running session (288 bytes). It carries no rate limits, so the rate-limit formatting cost of a real input (1252 bytes) is not in these numbers.
+- Wall time:
+
+```bash
+for i in 1 2 3 4 5; do s=$EPOCHREALTIME; bash statusline-command.sh < input.json > /dev/null 2>&1; e=$EPOCHREALTIME; echo "$(( (${e/./} - ${s/./}) / 1000 )) ms"; done
+```
+
+- Per line: bash's xtrace with a timestamp and the call stack in `PS4`, set inside the shell because bash ignores `PS4` from the environment when run as root. The time between two trace lines is charged to the first, and to its top-level caller when it runs inside a function.
+
+```bash
+bash -c 'PS4="+\${EPOCHREALTIME} \${LINENO} \${BASH_LINENO[*]} |"; BASH_XTRACEFD=9; set -x; . "$1"' _ statusline-command.sh < input.json > /dev/null 2>&1 9> trace.txt
+```
+
+- Process starts: `strace -f -ttt -qq -e trace=execve,exit_group`, counting successful `execve`, including any `bg_cached` refresh a run started. Times under `strace` are 2-3 times the untraced ones and are not used.
+- A `bg_cached` refresh started during a traced run inherits the trace descriptor, so its lines can interleave with the render's and move a few ms between neighbouring lines. The total stays the render's wall time, and the traced totals (369-415 ms) sit close to the untraced 338-398 ms.
+- Running the statusline this way also does what a render does: it starts `bg_cached` refreshes and pushes to the herdr pane of the session it was given.
