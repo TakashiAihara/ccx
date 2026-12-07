@@ -4,7 +4,7 @@ ccx-agent is the one holder of every value the statusline and the herdr agents p
 
 ## Why
 
-- Goal: make one render cheap enough that the statusline's `refreshInterval` can be turned back on, so idle sessions redraw too. Today one render costs 370-428 ms of wall time, 0.32 s of CPU and 71 process starts (claude-config `statusline-command.sh`, d1, 2026-11-29). With `refreshInterval` on, every session would pay that at every interval.
+- Goal: make one render cheap enough that the statusline's `refreshInterval` can be turned back on, so idle sessions redraw too. Today one render costs 370-428 ms of wall time, 0.32 s of CPU and 71 process starts (claude-config `statusline-command.sh` on an 8-core machine, 2026-11-29; 338-398 ms re-measured on 2026-12-07, item by item in `measurements/statusline-render-cost.md`). With `refreshInterval` on, every session would pay that at every interval.
 - Today the statusline is fetcher, store and view at once. Each render runs `git` 8-9 times, `df`, `akapen list`, `jq` on several files and `ccx-agent status`; `bg_cached` starts `gh`, `docker ps`, `rc-status`, `claude auth status`, cost and quota scripts in the background when a machine-wide `/tmp` cache is past its TTL.
 - The herdr agents pane only changes when something renders or a hook runs: the statusline and hooks call `herdr pane report-metadata` themselves. A session that stopped (a `Stop` hook decided why) is not redrawn, so `herdr-stopped-token.sh` exists only to push that one value to the pane. Devin has no statusline at all, so its pane values come from `devin-herdr`, a Python copy of the statusline's rules.
 - A session's activity (running, waiting, stopped and why) has four writers today (the Stop hook, resume's re-judging, `devin-herdr`, the statusline), each writing files the others read.
@@ -130,7 +130,7 @@ flowchart TD
 
 ## The agents pane
 
-- ccx-agent sends `herdr pane report-metadata` itself when a value changes, so an idle session's pane changes too. Sending from outside the pane works: from a bare environment (`env -i HOME PATH`, no `HERDR_*`, the same as the systemd unit) `report-metadata` exited 0 and `herdr pane get` showed the token (d1, 2026-12-06). ccx-agent already calls herdr from its unit to deliver messages to Devin.
+- ccx-agent sends `herdr pane report-metadata` itself when a value changes, so an idle session's pane changes too. Sending from outside the pane works: from a bare environment (`env -i HOME PATH`, no `HERDR_*`, the same as the systemd unit) `report-metadata` exited 0 and `herdr pane get` showed the token (2026-12-06). ccx-agent already calls herdr from its unit to deliver messages to Devin.
 - Which key goes to which herdr token is the user's config; token names and their order are the user's herdr layout. ccx sends nothing that is not mapped.
 - The pane id and socket come from the session's `SessionStart` hook as declared values. When herdr restarts, the tokens are gone; ccx-agent notices the restart and sends what it holds again.
 - With this, the statusline, `herdr-stopped-token.sh` and `devin-herdr` stop calling herdr.
@@ -212,7 +212,7 @@ Each step lands on its own. claude-config drops its own fetching of a value only
 | 4 | Built-ins: machine, git, login email per Claude home, Devin's session values | ccx | 1 |
 | 5 | Agent probes; claude-config drops `bg_cached` for moved values | ccx, claude-config | 1 |
 | 6 | Copies to the center, and center probes pulled by agents | ccx | 4, 5 |
-| 7 | Turn `refreshInterval` back on. Measure one render (one round trip and drawing) on d1 under load, estimate CPU for all sessions × interval, then choose the interval | claude-config | 1-5 |
+| 7 | Turn `refreshInterval` back on. Measure one render (one round trip and drawing) under host load, estimate CPU for all sessions × interval, then choose the interval | claude-config | 1-5 |
 
 ## Rejected
 
