@@ -9,7 +9,7 @@ Step 0 of `../statusline-snapshot.md`. Measured on 2026-12-07 on an 8-core Linux
 
 | Value | ms per render | Route in the design |
 |---|---|---|
-| akapen reviews (`akapen list --session ... --json` and `jq`, every render) | 97.8 | agent probe (session) |
+| akapen reviews (`akapen list --session ... --json` and `jq`, every render) | 97.8 | agent probe (machine): one `akapen list` covers every session |
 | git (branch, status, ahead / behind, stash, remote) | 36.8 | built-in |
 | AI quota (read the cache, then `date` once per window to format reset times) | 32.2 | agent probe (machine) |
 | machine (load, CPU, memory, disk) | 20.0 | built-in |
