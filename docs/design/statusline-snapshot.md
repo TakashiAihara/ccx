@@ -35,7 +35,7 @@ sequenceDiagram
 
 - One call per render, as today. The call carries the statusline input and returns the session snapshot. Everything else is already in memory; the handler forks nothing.
 - No network on the render path and none on the agents pane path. The center is a copy, not a source the view reads: when it is down, the statusline and the pane still draw what the local ccx-agent holds, and center probe readings show their age.
-- Files under `~/.claude/sessions/<id>/` are written by ccx-agent only. Hooks and the ccx CLI send values over the unix socket; ccx-agent keeps writing the files so a restart, the reaper and older readers still find them.
+- While ccx-agent runs, files under `~/.claude/sessions/<id>/` are written by it only. Hooks and the ccx CLI send values over the unix socket; ccx-agent keeps writing the files so a restart, the reaper and older readers still find them. With no ccx-agent, the CLI writes the files itself, as today (`scope.md`: the local thing works with the central pieces absent).
 
 ## Routes
 
@@ -45,7 +45,7 @@ A route is how a value first reaches ccx-agent. The way out is the same for ever
 |---|---|---|---|
 | declared | a hook or the ccx CLI, sent to ccx-agent the moment it changes | event | activity and why it stopped, archived / pinned / role / label / task / metadata, turns |
 | statusline input | Claude Code gives it to the statusline; render hands it to ccx-agent | each render | rate limits, context use, model, cost |
-| built-in | ccx-agent itself, from what ccx already depends on | event or always | load, git, a session's memory, herdr pane id, login email |
+| built-in | ccx-agent itself, from what ccx already depends on | event or always | load, git, a session's memory, login email |
 | agent probe | a command the user configured, run by ccx-agent | interval | PR / CI, Remote Control state, akapen reviews, AI quota, Devin usage |
 | center probe | a command the user configured on the center host, pulled by agents | interval | the Claude status page, cloud bills that one key on the center host can read |
 | view-local | the statusline itself, never through ccx-agent | each render | elapsed time, render count |
@@ -120,7 +120,7 @@ flowchart TD
 
 - A new RPC on the unix socket only (name decided in step 1) sets one declared value for one session: the existing declared state (`session-state.md`) and the new hook-sent values (activity, pane id and socket). `GetSessionStatus` stays read-only; it is also served over TCP to other hosts.
 - `ccx session ...` sends through it instead of writing files. ccx-agent validates with the same rules as today (`text-cases.json`, `role-cases.json`, the metadata key rule), writes the file, and forwards to the center as today.
-- When ccx-agent is not running, the CLI fails with the agent-down message rather than writing the file itself: two writers is what this design removes. A file written by hand is still read, as `session-state.md` says.
+- When ccx-agent does not answer on its socket, the CLI validates and writes the file itself, as today, so `ccx session ...` and the hooks that call it keep working on a machine without ccx-agent (`scope.md`, "the central pieces may be absent"; `session-state.md`, "local first"). There is still one writer at a time: the CLI writes only when no ccx-agent is there to. A ccx-agent that starts later reads the files, as it does today. A file written by hand is still read, as `session-state.md` says.
 - Session ids of both products are accepted (#373, done in #374).
 
 ## The render call
@@ -180,10 +180,10 @@ scope = "machine"
 
 - Timeout per probe (default 30 s); the process group is killed on timeout. A tick is skipped while the previous run of the same probe and unit is alive.
 - Output cap (default 4 KiB); above it the run counts as failed.
-- Environment: the agent's, plus `CCX_*` for the unit. The agent runs under a systemd user unit whose PATH does not include `~/.local/bin` or mise shims, so `command` is an absolute path, or the user sets the unit's PATH.
+- Environment: the agent's, plus `CCX_*` for the unit. The agent's systemd user unit gets the PATH of the shell that ran the installer, less the entries a unit should not carry (`apps/agent/README.md`). A command outside that PATH needs an absolute path.
 - A run fails on non-zero exit, timeout or the output cap. Exit 0 with empty stdout is a reading (empty). stderr is logged, not kept.
 - A failure keeps the previous reading and records the failure and when it happened; `taken_at` stays the time of the last success. A reading older than 10 intervals is dropped.
-- Keys follow the metadata key rule of `session-state.md`. The same key in two scopes is a config error, reported at start.
+- Keys follow the metadata key rule of `session-state.md`. The same key in two scopes of one machine's config is a config error, reported at start. Agent probe readings and center probe readings are kept apart in the snapshot, so a key the center also uses neither collides nor overwrites; the view picks which one it shows.
 - The agent pulls center readings every minute (and on start); the center returns all its global readings.
 
 ### Against the scope checks
@@ -195,7 +195,7 @@ scope = "machine"
 ## What the center keeps
 
 - A copy of each machine's machine values, sessions' activity and declared state, sent asynchronously when they change (not per render: an active session renders 300-430 times an hour). The center keeps the latest; history (#83) is a later decision.
-- Rate limits per Claude account: the latest report that arrived from any machine, keyed by login email. Percentages are account-wide already, so "what is left" is the latest report, not a sum. The email stays on the user's LAN, like every other collected field.
+- Rate limits per Claude account, keyed by login email. Percentages are account-wide already, so "what is left" is one report, not a sum. Reports from several machines arrive out of order, so arrival does not decide: per window, a report with a later `resets_at` replaces the kept one, and with the same `resets_at` the higher `used_percentage` is kept (usage only grows inside a window). ccx-agent keeps its per-account value by the same rule. The email stays on the user's LAN, like every other collected field.
 - Center probe readings, which agents pull.
 - Nothing the statusline or the pane reads goes through the center. Showing another machine's sessions in one pane, if wanted later, is the local ccx-agent pulling them from the center and serving them locally.
 
