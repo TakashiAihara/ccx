@@ -47,7 +47,8 @@ import { resumeRemote, remoteWaitMs } from "./resume-remote.ts";
 export type HerdrResult = { code: number; stdout: string; stderr: string; timedOut?: boolean };
 export type Herdr = (args: string[]) => Promise<HerdrResult>;
 
-export type Created = { workspaceId: string; paneId: string };
+/** server は workspace を作った herdr サーバー。workspace id と pane id はサーバーごとなので、後始末にも要る */
+export type Created = { workspaceId: string; paneId: string; server?: string };
 
 /**
  * 開けなかった理由。exitCode はどこまで進んだか
@@ -103,7 +104,7 @@ export type ResumeOptions = {
   serverNotRunning?: (server: string) => void;
 };
 
-export type ResumeResult = Created & { cwd: string; label: string; server?: string };
+export type ResumeResult = Created & { cwd: string; label: string };
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -138,7 +139,7 @@ function labelFor(cwd: string, declared: string): string {
   return text ? `${dir}｜${text}` : dir;
 }
 
-const closeHint = (c: Created, server?: string) => `close it with: herdr ${onServer(server, ["workspace", "close", c.workspaceId]).join(" ")}`;
+const closeHint = (c: Created) => `close it with: herdr ${onServer(c.server, ["workspace", "close", c.workspaceId]).join(" ")}`;
 
 /**
  * cwd の repodir のサーバーが動いていればその名前。動いていない (立ち上げはしない)、一覧が読めない、repodir でない、のときは
@@ -201,7 +202,8 @@ export async function resumeSession(o: ResumeOptions): Promise<ResumeResult> {
   if (createdRes.timedOut) {
     throw new ResumeError(`herdr workspace create did not answer in time; a workspace may have been created (${listHint})`, 4);
   }
-  if (createdRes.code !== 0) throw new ResumeError(`herdr workspace create failed: ${said(createdRes)}`, 1);
+  const on = server ? ` on herdr server ${server}` : "";
+  if (createdRes.code !== 0) throw new ResumeError(`herdr workspace create${on} failed: ${said(createdRes)}`, 1);
   const workspaceId = dig(createdRes.stdout, "result", "workspace", "workspace_id");
   const paneId = dig(createdRes.stdout, "result", "root_pane", "pane_id");
   if (!workspaceId || !paneId) {
@@ -211,14 +213,14 @@ export async function resumeSession(o: ResumeOptions): Promise<ResumeResult> {
       4,
     );
   }
-  const created = { workspaceId, paneId };
+  const created: Created = { workspaceId, paneId, ...(server ? { server } : {}) };
 
   // 1 引数で渡す。herdr に shell と同じ分解をさせないぶん、コマンドの中の記号の意味は
   // 利用者が書いたままになる
   const command = expandCommand(o.command, id);
   const ran = await herdr(["pane", "run", paneId, command]);
   if (ran.code !== 0) {
-    throw new ResumeError(`workspace ${workspaceId} was created, but herdr pane run failed: ${said(ran)}\n${closeHint(created, server)}`, 4, created);
+    throw new ResumeError(`workspace ${workspaceId} was created${on}, but herdr pane run failed: ${said(ran)}\n${closeHint(created)}`, 4, created);
   }
 
   // 見えた瞬間ではなく、途切れずに stableMs 見え続けたら上がったとみなす (STABLE_MS)。
@@ -234,7 +236,7 @@ export async function resumeSession(o: ResumeOptions): Promise<ResumeResult> {
       if (!up) seen = 0;
       else if (seen++ === 0) since = Date.now();
     }
-    if (seen >= 2 && Date.now() - since >= stableMs) return { ...created, cwd, label, ...(server ? { server } : {}) };
+    if (seen >= 2 && Date.now() - since >= stableMs) return { ...created, cwd, label };
     // 締め切りの後に待つのは、見えている並びが続くかを確かめる stableMs と確かめの 1 回までで打ち切る
     // (herdr が答えない間も終わる)
     if (Date.now() >= deadline && (seen === 0 || Date.now() >= deadline + stableMs + pollMs)) break;
@@ -245,9 +247,9 @@ export async function resumeSession(o: ResumeOptions): Promise<ResumeResult> {
   const visible = shown.code === 0 ? lastLines(shown.stdout, 20) : "";
   throw new ResumeError(
     [
-      `workspace ${workspaceId} was created and ${command} was run in ${paneId}, but the pane did not keep reporting agent=${agent} for ${stableMs} ms within the ${waitMs} ms wait`,
+      `workspace ${workspaceId} was created${on} and ${command} was run in ${paneId}, but the pane did not keep reporting agent=${agent} for ${stableMs} ms within the ${waitMs} ms wait`,
       shown.code === 0 ? (visible ? `what the pane shows:\n${visible}` : "") : `the pane could not be read: ${said(shown)}`,
-      closeHint(created, server),
+      closeHint(created),
     ]
       .filter(Boolean)
       .join("\n\n"),

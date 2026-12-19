@@ -8,7 +8,7 @@
  * 分け直せる (repo 名の `.` はそのまま残る: `TakashiAihara.foo.bar` は owner TakashiAihara、repo foo.bar)。
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
 import { isDirId } from "@ccx/core";
@@ -24,14 +24,23 @@ export function validServer(name: string): boolean {
  * なる、のどれかなら undefined (サーバーを名指ししない)
  */
 export function serverForRepodir(cwd: string, root: string, isClone: (dir: string) => boolean = (dir) => existsSync(join(dir, ".git"))): string | undefined {
-  const rel = relative(resolve(root), resolve(cwd));
+  // symlink を通った root や cwd でも同じ repodir に着くよう、実体のパスで比べる (無いパスは書かれたまま)
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  root = real(root);
+  const rel = relative(root, real(cwd));
   if (!rel || rel.startsWith("..")) return undefined;
   const parts = rel.split(sep);
   // .mirror など、repodir でないもの
   if (!parts[0] || parts[0].startsWith(".")) return undefined;
   // repodir の境目は、dir-id の名前で .git を持つディレクトリ。owner が入れ子だと repo の位置がずれ、repo 名が dir-id の形の
   // こともあるので、パスの位置でも名前だけでもなく、そこが clone であることで決める
-  const clones = parts.flatMap((p, i) => (i >= 3 && isDirId(p) && isClone(join(resolve(root), ...parts.slice(0, i + 1))) ? [i] : []));
+  const clones = parts.flatMap((p, i) => (i >= 3 && isDirId(p) && isClone(join(root, ...parts.slice(0, i + 1))) ? [i] : []));
   // 境目の候補が 2 つ以上 (repodir の中に、それを owner/repo とする別の repodir がある) なら、どちらか決めずに名指ししない
   if (clones.length !== 1) return undefined;
   const at = clones[0]!;

@@ -466,7 +466,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 	*typed = true
 	if _, err := d.on(ctx, p.Server, "agent", "prompt", p.ID, header+"\n"+req.typed()); err != nil {
 		// herdr may have written part of it before failing.
-		return connect.NewError(connect.CodeUnknown, err)
+		return connect.NewError(connect.CodeUnknown, fmt.Errorf("%s: %w", p.where(), err))
 	}
 
 	// A long body takes longer to paste and render.
@@ -485,7 +485,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 		default:
 			// accept_line sends everything queued, the person's own messages too.
 			if _, err := d.on(ctx, p.Server, "pane", "send-keys", p.ID, km.Send); err != nil {
-				return connect.NewError(connect.CodeUnknown, fmt.Errorf("the message is queued in pane %s but sending it on failed: %w", p.ID, err))
+				return connect.NewError(connect.CodeUnknown, fmt.Errorf("the message is queued in %s but sending it on failed: %w", p.where(), err))
 			}
 			if err := d.waitSent(ctx, p, header, seen, lines, wait); err != nil {
 				return err
@@ -565,12 +565,13 @@ func ValidServer(name string) bool {
 }
 
 // servers lists the running herdr servers. herdr runs one per repository (#379),
-// so a target can be on any of them. nil when herdr cannot list them or none runs:
-// the caller then asks herdr's own choice, as before servers were split.
-func (d *Devin) servers(ctx context.Context) []string {
+// so a target can be on any of them. listed is false when herdr could not list
+// them; with that or none running, the caller asks herdr's own choice, as before
+// servers were split.
+func (d *Devin) servers(ctx context.Context) (names []string, listed bool) {
 	out, err := d.Herdr(ctx, "session", "list", "--json")
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var got struct {
 		Sessions []struct {
@@ -579,22 +580,21 @@ func (d *Devin) servers(ctx context.Context) []string {
 		} `json:"sessions"`
 	}
 	if json.Unmarshal(out, &got) != nil {
-		return nil
+		return nil, false
 	}
-	var names []string
 	for _, s := range got.Sessions {
 		if s.Running && ValidServer(s.Name) {
 			names = append(names, s.Name)
 		}
 	}
-	return names
+	return names, true
 }
 
 // find looks for the pane running target on every running herdr server. One
 // server that does not answer does not stop a target found on another; with no
 // pane found, its error is the answer, since the target may be there.
 func (d *Devin) find(ctx context.Context, target string) (pane, error) {
-	servers := d.servers(ctx)
+	servers, listed := d.servers(ctx)
 	if len(servers) == 0 {
 		servers = []string{""}
 	}
@@ -618,7 +618,7 @@ func (d *Devin) find(ctx context.Context, target string) (pane, error) {
 	case len(hits) == 0:
 		// A Devin started outside `herdr agent start` has no session name in herdr
 		// (#302); it is not guessed from anything else.
-		return pane{}, connect.NewError(connect.CodeNotFound, fmt.Errorf("no herdr pane has session %q%s (a Devin started outside `herdr agent start` / `spawn-task --agent devin` carries no session name)", target, onServers(servers)))
+		return pane{}, connect.NewError(connect.CodeNotFound, fmt.Errorf("no herdr pane has session %q%s (a Devin started outside `herdr agent start` / `spawn-task --agent devin` carries no session name)%s", target, onServers(servers), unlisted(listed)))
 	case len(hits) > 1:
 		where := make([]string, len(hits))
 		for i, h := range hits {
@@ -629,6 +629,15 @@ func (d *Devin) find(ctx context.Context, target string) (pane, error) {
 		return pane{}, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%q is a %s session; only devin is delivered to yet (#301)", target, hits[0].Agent))
 	}
 	return hits[0], nil
+}
+
+// unlisted says, after a not-found, that only herdr's own choice was looked on
+// because the servers could not be listed: the target may be on another.
+func unlisted(listed bool) string {
+	if listed {
+		return ""
+	}
+	return "; herdr did not list its servers (`herdr session list --json` failed), so only herdr's own choice was looked on"
 }
 
 // onServers names the servers looked on, when there were named ones.
@@ -711,9 +720,9 @@ func (d *Devin) waitSent(ctx context.Context, p pane, header string, seen int, l
 			continue
 		}
 		if ctx.Err() != nil {
-			return connect.NewError(connect.CodeCanceled, fmt.Errorf("stopped while waiting to see the message as sent in pane %s", id))
+			return connect.NewError(connect.CodeCanceled, fmt.Errorf("stopped while waiting to see the message as sent in %s", p.where()))
 		}
-		return connect.NewError(connect.CodeUnknown, fmt.Errorf("herdr took the prompt but it was not seen as sent in pane %s; look at the pane before sending again", id))
+		return connect.NewError(connect.CodeUnknown, fmt.Errorf("herdr took the prompt but it was not seen as sent in %s; look at the pane before sending again", p.where()))
 	}
 }
 
@@ -739,9 +748,9 @@ func (d *Devin) waitQueued(ctx context.Context, p pane, header string, seen int,
 			continue
 		}
 		if ctx.Err() != nil {
-			return false, connect.NewError(connect.CodeCanceled, fmt.Errorf("stopped while waiting to see the message as queued in pane %s", id))
+			return false, connect.NewError(connect.CodeCanceled, fmt.Errorf("stopped while waiting to see the message as queued in %s", p.where()))
 		}
-		return false, connect.NewError(connect.CodeUnknown, fmt.Errorf("herdr took the prompt but it was not seen as queued or sent in pane %s; look at the pane before sending again", id))
+		return false, connect.NewError(connect.CodeUnknown, fmt.Errorf("herdr took the prompt but it was not seen as queued or sent in %s; look at the pane before sending again", p.where()))
 	}
 }
 

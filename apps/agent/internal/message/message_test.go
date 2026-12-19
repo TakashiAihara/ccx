@@ -1322,3 +1322,49 @@ func TestAListThatFailsOnceIsNotAMove(t *testing.T) {
 		t.Error("sameServer")
 	}
 }
+
+func TestAWorkingDevinOnAnotherServerIsSentOnThatServer(t *testing.T) {
+	// The working path's own calls (pane process-info, the recount, send-keys) go to the pane's server too:
+	// the fake fails any call on the pane made elsewhere.
+	f := &fakeHerdr{panes: panesWith("working"), screens: []string{emptyBox, queuedScreen(t)}, history: "❭ " + queuedHeader, status: []string{"working"}, hold: true,
+		sessions: sessionsOf("default", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	d := newDevin(f)
+	d.Keymap = enterQueues
+	got, err := send(d, req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if err != nil || len(got) != 1 || got[0].Detail != "pane w2:p1 (herdr server TakashiAihara.ccx); was working, its queue was sent on now" || strings.Join(f.keys, " ") != "ctrl+enter" {
+		t.Fatalf("events = %v, err = %v, keys = %v", got, err, f.keys)
+	}
+	seen := map[string]bool{}
+	for i, c := range f.calls {
+		if f.servers[i] == "TakashiAihara.ccx" {
+			seen[strings.Join(c[:2], " ")] = true
+		}
+	}
+	for _, want := range []string{"pane process-info", "pane send-keys", "agent read", "agent prompt"} {
+		if !seen[want] {
+			t.Errorf("%s was not asked on the pane's server", want)
+		}
+	}
+}
+
+func TestNotFoundSaysWhenTheServersCouldNotBeListed(t *testing.T) {
+	f := &fakeHerdr{panes: `{"result":{"panes":[]}}`, screens: []string{emptyBox}}
+	_, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if connect.CodeOf(err) != connect.CodeNotFound || !strings.Contains(err.Error(), "herdr did not list its servers") {
+		t.Fatalf("err = %v", err)
+	}
+	g := &fakeHerdr{panes: `{"result":{"panes":[]}}`, screens: []string{emptyBox}, sessions: sessionsOf("default"), on: "default"}
+	_, err = send(newDevin(g), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if connect.CodeOf(err) != connect.CodeNotFound || strings.Contains(err.Error(), "did not list") {
+		t.Fatalf("listed: err = %v", err)
+	}
+}
+
+func TestAfterTypingTheErrorNamesTheServer(t *testing.T) {
+	f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, prompt: errors.New("herdr agent: exit status 1: agent_blocked"),
+		sessions: sessionsOf("TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	_, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if err == nil || !strings.Contains(err.Error(), "pane w2:p1 (herdr server TakashiAihara.ccx)") || !strings.Contains(err.Error(), "agent_blocked") {
+		t.Fatalf("err = %v", err)
+	}
+}

@@ -68,6 +68,22 @@ test("既定では .git のあるディレクトリを clone とみなす", asyn
   }
 });
 
+test("symlink を通った root や cwd でも、実体で比べて同じ repodir に着く", async () => {
+  const { mkdtemp, mkdir, rm, symlink } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const r = await mkdtemp(`${tmpdir()}/ccx-herdr-server-`);
+  try {
+    const dir = `${r}/real/github.com/TakashiAihara/ccx/01KXDGS6PVE009`;
+    await mkdir(`${dir}/.git`, { recursive: true });
+    await symlink(`${r}/real`, `${r}/link`);
+    await symlink(dir, `${r}/here`);
+    expect(serverForRepodir(dir, `${r}/link`)).toBe("TakashiAihara.ccx");
+    expect(serverForRepodir(`${r}/here`, `${r}/real`)).toBe("TakashiAihara.ccx");
+  } finally {
+    await rm(r, { recursive: true, force: true });
+  }
+});
+
 test("dir-id の無いパスは repodir とみなさない", () => {
   expect(byPath(`${root}/github.com/TakashiAihara/ccx/scratch`, root)).toBeUndefined();
 });

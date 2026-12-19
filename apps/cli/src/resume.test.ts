@@ -515,6 +515,8 @@ test("サーバーで開いて上がらなければ、閉じ方にもそのサ�
   const e = await failure(resumeSession({ ...base, sessionId: ID, home, herdr, root: join(home, "repodirs") }));
   expect(e.exitCode).toBe(4);
   expect(e.message).toContain("close it with: herdr --session TakashiAihara.ccx workspace close wZZ");
+  // workspace id はサーバーごとなので、後始末に使う created (--json の exit 4) にもサーバーを載せる
+  expect(e.created).toEqual({ workspaceId: "wZZ", paneId: "wZZ:p1", server: "TakashiAihara.ccx" });
 });
 
 // --- CLI の配線: 偽の herdr を PATH に置いて本物のコマンドを走らせる ---
