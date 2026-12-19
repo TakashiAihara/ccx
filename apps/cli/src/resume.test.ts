@@ -462,7 +462,7 @@ function serverHerdr(list: HerdrResult, o: Parameters<typeof fakeHerdr>[0] = {})
 
 async function inRepodir(): Promise<string> {
   const dir = join(home, "repodirs", "github.com", "TakashiAihara", "ccx", "01KXDGS6PVE009");
-  await mkdir(dir, { recursive: true });
+  await mkdir(join(dir, ".git"), { recursive: true });
   await transcript(ID, dir);
   return dir;
 }
@@ -660,7 +660,7 @@ test("paneClaudeConfigDir は既定の home と同じなら渡さない (末尾�
 
 test("CLI: repodir のサーバーが動いていれば --session で開き、1 行にサーバーを添える", async () => {
   const dir = join(home, "repodirs", "github.com", "TakashiAihara", "ccx", "01KXDGS6PVE009");
-  await mkdir(dir, { recursive: true });
+  await mkdir(join(dir, ".git"), { recursive: true });
   await transcript(ID, dir);
   const log = join(home, "herdr.log");
   const r = await cli(
@@ -677,7 +677,7 @@ test("CLI: repodir のサーバーが動いていれば --session で開き、1 
 
 test("CLI: repodir のサーバーが動いていなければ stderr で知らせ、今までどおり開く", async () => {
   const dir = join(home, "repodirs", "github.com", "TakashiAihara", "ccx", "01KXDGS6PVE009");
-  await mkdir(dir, { recursive: true });
+  await mkdir(join(dir, ".git"), { recursive: true });
   await transcript(ID, dir);
   const r = await cli(
     [ID, "--wait", "0.05"],

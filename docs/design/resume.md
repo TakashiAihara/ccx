@@ -21,7 +21,7 @@ When the cwd is in a repodir (`<root>/<host>/<owner>/<repo>/<id>`), it opens on 
 server, `<owner>.<repo>` (#379): every herdr call below then carries `--session <owner>.<repo>`, if
 `herdr session list --json` shows that server running. A server that is not running is not started;
 the session opens on herdr's own choice as before, and stderr says so. Outside a repodir, with a
-nested owner (a GitLab subgroup; owner and repo are read back from the dir-id, not by position), or
+nested owner (a GitLab subgroup; owner and repo are read back from the repodir itself, the dir-id directory holding `.git`, not by position), or
 with an owner holding a `.` (the name could not be split back), nothing changes.
 
 Then it runs `herdr workspace create --cwd <cwd> --label <label> --no-focus`, `herdr pane run <pane>

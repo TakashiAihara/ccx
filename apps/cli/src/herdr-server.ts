@@ -8,7 +8,8 @@
  * 分け直せる (repo 名の `.` はそのまま残る: `TakashiAihara.foo.bar` は owner TakashiAihara、repo foo.bar)。
  */
 
-import { relative, resolve, sep } from "node:path";
+import { existsSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 
 import { isDirId } from "@ccx/core";
 
@@ -22,14 +23,15 @@ export function validServer(name: string): boolean {
  * (GitLab の subgroup など、`<owner>` が `group/sub` になる) か `.` を含んで分け直せない、herdr が受け取らない名前に
  * なる、のどれかなら undefined (サーバーを名指ししない)
  */
-export function serverForRepodir(cwd: string, root: string): string | undefined {
+export function serverForRepodir(cwd: string, root: string, isClone: (dir: string) => boolean = (dir) => existsSync(join(dir, ".git"))): string | undefined {
   const rel = relative(resolve(root), resolve(cwd));
   if (!rel || rel.startsWith("..")) return undefined;
   const parts = rel.split(sep);
   // .mirror など、repodir でないもの
   if (!parts[0] || parts[0].startsWith(".")) return undefined;
-  // repodir の境目は dir-id。owner が入れ子だと repo の位置がずれるので、パスの位置ではなく dir-id から repo と owner を読む
-  const at = parts.findIndex((p, i) => i >= 3 && isDirId(p));
+  // repodir の境目は、dir-id の名前で .git を持つディレクトリ。owner が入れ子だと repo の位置がずれ、repo 名が dir-id の形の
+  // こともあるので、パスの位置でも名前だけでもなく、そこが clone であることで決める
+  const at = parts.findIndex((p, i) => i >= 3 && isDirId(p) && isClone(join(resolve(root), ...parts.slice(0, i + 1))));
   if (at < 0) return undefined;
   const owner = parts.slice(1, at - 1);
   const repo = parts[at - 1]!;
