@@ -420,6 +420,15 @@ test("runHerdr は stdout を持ったままの孫を待たずに返る", async 
   expect(Date.now() - t0).toBeLessThan(2000);
 });
 
+test("runHerdr の時間切れは、サーバーの名指しではなく固まった操作を言う", async () => {
+  const bin = join(home, "slow2");
+  await writeFile(bin, `#!/bin/sh\nexec sleep 5\n`);
+  await chmod(bin, 0o755);
+  const r = await runHerdr(["--session", "TakashiAihara.ccx", "workspace", "create"], 200, bin);
+  expect(r.timedOut).toBe(true);
+  expect(r.stderr).toBe("herdr workspace create did not answer within 200 ms");
+});
+
 test("runHerdr は起動できなければ code 127", async () => {
   const r = await runHerdr(["x"], 200, join(home, "no-such-herdr"));
   expect(r.code).toBe(127);
@@ -479,7 +488,8 @@ test("repodir のサーバーが動いていなければ、今までどおり he
     const r = await resumeSession({ ...base, sessionId: ID, home, herdr, root: join(home, "repodirs"), serverNotRunning: (s) => told.push(s) });
     expect(r).toEqual({ workspaceId: "wZZ", paneId: "wZZ:p1", cwd: dir, label: "01KXDGS6PVE009" });
     expect(servers.every((s) => s === undefined)).toBe(true);
-    expect(told).toEqual(["TakashiAihara.ccx"]);
+    // 一覧が読めなかったときは、動いていないとは言わない
+    expect(told).toEqual(list.code === 0 ? ["TakashiAihara.ccx"] : []);
   }
 });
 

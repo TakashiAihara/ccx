@@ -151,7 +151,8 @@ async function serverFor(o: ResumeOptions, cwd: string): Promise<string | undefi
   const listed = await o.herdr(["session", "list", "--json"]);
   const running = listed.code === 0 ? runningServers(listed.stdout) : null;
   if (running?.has(name)) return name;
-  o.serverNotRunning?.(name);
+  // 一覧が読めなかった (session list の無い herdr など) ときは、動いていないとは言えないので知らせない
+  if (running) o.serverNotRunning?.(name);
   return undefined;
 }
 
@@ -283,7 +284,9 @@ export async function runHerdr(args: string[], timeoutMs = HERDR_TIMEOUT_MS, bin
       proc.kill("SIGKILL");
       void (proc.stdout as ReadableStream).cancel().catch(() => {});
       void (proc.stderr as ReadableStream).cancel().catch(() => {});
-      resolve({ code: 137, stdout: "", stderr: `herdr ${args.slice(0, 2).join(" ")} did not answer within ${timeoutMs} ms`, timedOut: true });
+      // 先頭の --session <name> ではなく、固まった操作 (workspace create など) を言う
+      const op = args[0] === "--session" ? args.slice(2, 4) : args.slice(0, 2);
+      resolve({ code: 137, stdout: "", stderr: `herdr ${op.join(" ")} did not answer within ${timeoutMs} ms`, timedOut: true });
     }, timeoutMs);
   });
   const done = Promise.all([

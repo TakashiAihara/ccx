@@ -397,7 +397,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 	// whatever agent runs in it now): look it up again before the last check.
 	if again, err := d.find(ctx, req.Target); err != nil {
 		return err
-	} else if again.ID != p.ID || again.Server != p.Server {
+	} else if again.ID != p.ID || !sameServer(again.Server, p.Server) {
 		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s moved from %s to %s while sending; nothing was sent", req.Target, p.where(), again.where()))
 	} else {
 		// Its status now, for the after-turn check and the start baseline.
@@ -536,6 +536,13 @@ func (p pane) where() string {
 		return "pane " + p.ID
 	}
 	return "pane " + p.ID + " (herdr server " + p.Server + ")"
+}
+
+// sameServer says whether two finds name the same server. "" (the servers could
+// not be listed, so herdr chose) is the default server for ccx-agent, whose unit
+// carries no HERDR_* to choose another.
+func sameServer(a, b string) bool {
+	return cmp.Or(a, defaultServer) == cmp.Or(b, defaultServer)
 }
 
 // on runs herdr against one server. herdr takes --session from anywhere before

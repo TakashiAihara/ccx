@@ -1295,3 +1295,30 @@ func TestValidServerIsHerdrsRule(t *testing.T) {
 		}
 	}
 }
+
+func TestAListThatFailsOnceIsNotAMove(t *testing.T) {
+	// The first find lists default by name, the second cannot list the servers: the same pane, not a move.
+	f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, history: "❭ ccx: claude-a1b2c3d4: review 3", status: []string{"idle", "working"}}
+	d := newDevin(f)
+	inner := d.Herdr
+	listedSessions := 0
+	d.Herdr = func(ctx context.Context, args ...string) ([]byte, error) {
+		switch strings.Join(args, " ") {
+		case "session list --json":
+			if listedSessions++; listedSessions == 1 {
+				return []byte(sessionsOf("default")), nil
+			}
+			return nil, errors.New("herdr session: exit status 1")
+		}
+		if len(args) > 1 && args[0] == "--session" && args[1] == "default" {
+			args = args[2:]
+		}
+		return inner(ctx, args...)
+	}
+	if _, err := send(d, req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT)); err != nil {
+		t.Fatal(err)
+	}
+	if !sameServer("", "default") || sameServer("", "TakashiAihara.ccx") {
+		t.Error("sameServer")
+	}
+}
