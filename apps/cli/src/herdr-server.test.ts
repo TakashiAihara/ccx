@@ -44,6 +44,15 @@ test("repo 名が dir-id の形でも、clone でなければ境目にしない"
   );
 });
 
+test("境目の候補が 2 つあれば、どちらとも決めずに名指ししない", () => {
+  // group/sub の repodir 01KXDGS6PVE009 の中に、owner group/sub・repo 01KXDGS6PVE009 の repodir がある
+  const outer = `${root}/gitlab.com/group/sub/01KXDGS6PVE009`;
+  const inner = `${outer}/01KXDXSV3SE009`;
+  const isClone = (dir: string) => dir === outer || dir === inner;
+  expect(serverForRepodir(inner, root, isClone)).toBeUndefined();
+  expect(serverForRepodir(`${inner}/src`, root, isClone)).toBeUndefined();
+});
+
 test("既定では .git のあるディレクトリを clone とみなす", async () => {
   const { mkdtemp, mkdir, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");

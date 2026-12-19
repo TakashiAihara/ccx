@@ -31,8 +31,10 @@ export function serverForRepodir(cwd: string, root: string, isClone: (dir: strin
   if (!parts[0] || parts[0].startsWith(".")) return undefined;
   // repodir の境目は、dir-id の名前で .git を持つディレクトリ。owner が入れ子だと repo の位置がずれ、repo 名が dir-id の形の
   // こともあるので、パスの位置でも名前だけでもなく、そこが clone であることで決める
-  const at = parts.findIndex((p, i) => i >= 3 && isDirId(p) && isClone(join(resolve(root), ...parts.slice(0, i + 1))));
-  if (at < 0) return undefined;
+  const clones = parts.flatMap((p, i) => (i >= 3 && isDirId(p) && isClone(join(resolve(root), ...parts.slice(0, i + 1))) ? [i] : []));
+  // 境目の候補が 2 つ以上 (repodir の中に、それを owner/repo とする別の repodir がある) なら、どちらか決めずに名指ししない
+  if (clones.length !== 1) return undefined;
+  const at = clones[0]!;
   const owner = parts.slice(1, at - 1);
   const repo = parts[at - 1]!;
   if (owner.length !== 1 || owner[0]!.includes(".")) return undefined;
