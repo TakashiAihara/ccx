@@ -140,9 +140,13 @@ type fakeHerdr struct {
 	// other server ("ERR" fails it). Calls name their server with --session.
 	on, other string
 	servers   []string
+	// mu: find asks the servers' pane lists at once.
+	mu sync.Mutex
 }
 
 func (f *fakeHerdr) run(_ context.Context, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	server := ""
 	if len(args) > 1 && args[0] == "--session" {
 		server, args = args[1], args[2:]
@@ -1257,16 +1261,25 @@ func TestAPaneThatMovedServerIsNotTypedInto(t *testing.T) {
 	f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, sessions: sessionsOf("default", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
 	d := newDevin(f)
 	inner := d.Herdr
-	listed := 0
+	var mu sync.Mutex
+	lists := 0
 	d.Herdr = func(ctx context.Context, args ...string) ([]byte, error) {
 		// On the second look the same pane id shows on default instead.
-		if strings.Join(args, " ") == "--session default pane list" {
-			if listed++; listed > 1 {
+		mu.Lock()
+		if strings.Join(args, " ") == "session list --json" {
+			lists++
+		}
+		second := lists > 1
+		mu.Unlock()
+		switch strings.Join(args, " ") {
+		case "--session default pane list":
+			if second {
 				return []byte(devinPanes), nil
 			}
-		}
-		if strings.Join(args, " ") == "--session TakashiAihara.ccx pane list" && listed > 1 {
-			return []byte(`{"result":{"panes":[]}}`), nil
+		case "--session TakashiAihara.ccx pane list":
+			if second {
+				return []byte(`{"result":{"panes":[]}}`), nil
+			}
 		}
 		return inner(ctx, args...)
 	}
@@ -1366,5 +1379,50 @@ func TestAfterTypingTheErrorNamesTheServer(t *testing.T) {
 	_, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
 	if err == nil || !strings.Contains(err.Error(), "pane w2:p1 (herdr server TakashiAihara.ccx)") || !strings.Contains(err.Error(), "agent_blocked") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTheRecheckKeepsLookingOnTheServerItFoundTheTargetOn(t *testing.T) {
+	// The second find cannot list the servers: it looks on the pane's server, not on herdr's own choice alone.
+	f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, history: "❭ ccx: claude-a1b2c3d4: review 3", status: []string{"idle", "working"},
+		sessions: sessionsOf("default", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	d := newDevin(f)
+	inner := d.Herdr
+	var mu sync.Mutex
+	lists := 0
+	d.Herdr = func(ctx context.Context, args ...string) ([]byte, error) {
+		if strings.Join(args, " ") == "session list --json" {
+			mu.Lock()
+			lists++
+			n := lists
+			mu.Unlock()
+			if n > 1 {
+				return nil, errors.New("herdr session: exit status 1")
+			}
+		}
+		return inner(ctx, args...)
+	}
+	if got, err := send(d, req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT)); err != nil || got[0].GetDetail() != "pane w2:p1 (herdr server TakashiAihara.ccx)" {
+		t.Fatalf("acks %v err %v", got, err)
+	}
+}
+
+func TestTheServersAreAskedAtOnce(t *testing.T) {
+	// Two servers that each take 200ms to list cost one wait, not two.
+	f := &fakeHerdr{panes: devinPanes, sessions: sessionsOf("a.one", "a.two", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	d := newDevin(f)
+	inner := d.Herdr
+	d.Herdr = func(ctx context.Context, args ...string) ([]byte, error) {
+		if len(args) > 3 && args[0] == "--session" && args[1] != "TakashiAihara.ccx" && args[2] == "pane" {
+			time.Sleep(200 * time.Millisecond)
+		}
+		return inner(ctx, args...)
+	}
+	t0 := time.Now()
+	if _, err := d.find(context.Background(), "excited-giraffe", ""); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(t0); took >= 380*time.Millisecond {
+		t.Fatalf("find took %s", took)
 	}
 }

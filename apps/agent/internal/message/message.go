@@ -380,7 +380,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	p, err := d.find(ctx, req.Target)
+	p, err := d.find(ctx, req.Target, "")
 	if err != nil {
 		return err
 	}
@@ -395,7 +395,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 
 	// The session may have left the pane since it was found (a pane hosts
 	// whatever agent runs in it now): look it up again before the last check.
-	if again, err := d.find(ctx, req.Target); err != nil {
+	if again, err := d.find(ctx, req.Target, p.Server); err != nil {
 		return err
 	} else if again.ID != p.ID || !sameServer(again.Server, p.Server) {
 		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s moved from %s to %s while sending; nothing was sent", req.Target, p.where(), again.where()))
@@ -590,18 +590,34 @@ func (d *Devin) servers(ctx context.Context) (names []string, listed bool) {
 	return names, true
 }
 
-// find looks for the pane running target on every running herdr server. One
-// server that does not answer does not stop a target found on another; with no
-// pane found, its error is the answer, since the target may be there.
-func (d *Devin) find(ctx context.Context, target string) (pane, error) {
+// find looks for the pane running target on every running herdr server, all at
+// once, so one server that does not answer costs one herdr timeout, not one per
+// server (the typing lock is held across finds). One that does not answer does not
+// stop a target found on another; with no pane found, its error is the answer,
+// since the target may be there. known is the server a previous find found the
+// target on ("" for none): when the servers cannot be listed this time, that
+// server is looked on rather than herdr's own choice alone.
+func (d *Devin) find(ctx context.Context, target, known string) (pane, error) {
 	servers, listed := d.servers(ctx)
+	if !listed && known != "" {
+		servers = []string{known}
+	}
 	if len(servers) == 0 {
 		servers = []string{""}
 	}
+	lists := make([]struct {
+		panes []paneJSON
+		err   error
+	}, len(servers))
+	var wg sync.WaitGroup
+	for i, server := range servers {
+		wg.Go(func() { lists[i].panes, lists[i].err = d.panes(ctx, server) })
+	}
+	wg.Wait()
 	var hits []pane
 	var failed error
-	for _, server := range servers {
-		panes, err := d.panes(ctx, server)
+	for i, server := range servers {
+		panes, err := lists[i].panes, lists[i].err
 		if err != nil {
 			failed = cmp.Or(failed, err)
 			continue
