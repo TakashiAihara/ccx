@@ -1366,6 +1366,15 @@ func TestNotFoundSaysWhenTheServersCouldNotBeListed(t *testing.T) {
 	if connect.CodeOf(err) != connect.CodeNotFound || !strings.Contains(err.Error(), "herdr did not list its servers") {
 		t.Fatalf("err = %v", err)
 	}
+	for _, unread := range []string{"{}", `{"sessions":null}`} {
+		u := &fakeHerdr{panes: `{"result":{"panes":[]}}`, screens: []string{emptyBox}, sessions: unread}
+		if _, err := send(newDevin(u), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT)); !strings.Contains(fmt.Sprint(err), "herdr did not list its servers") {
+			t.Errorf("%s: err = %v", unread, err)
+		}
+	}
+	if got := unlisted(false, "TakashiAihara.ccx"); !strings.Contains(got, "only herdr server TakashiAihara.ccx, where it was found before") {
+		t.Errorf("unlisted with a known server: %q", got)
+	}
 	g := &fakeHerdr{panes: `{"result":{"panes":[]}}`, screens: []string{emptyBox}, sessions: sessionsOf("default"), on: "default"}
 	_, err = send(newDevin(g), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
 	if connect.CodeOf(err) != connect.CodeNotFound || strings.Contains(err.Error(), "did not list") {

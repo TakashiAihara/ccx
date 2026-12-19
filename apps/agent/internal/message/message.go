@@ -574,15 +574,16 @@ func (d *Devin) servers(ctx context.Context) (names []string, listed bool) {
 		return nil, false
 	}
 	var got struct {
-		Sessions []struct {
+		// A pointer, so an answer without the list (or with null) is not read as none running.
+		Sessions *[]struct {
 			Name    string `json:"name"`
 			Running bool   `json:"running"`
 		} `json:"sessions"`
 	}
-	if json.Unmarshal(out, &got) != nil {
+	if json.Unmarshal(out, &got) != nil || got.Sessions == nil {
 		return nil, false
 	}
-	for _, s := range got.Sessions {
+	for _, s := range *got.Sessions {
 		if s.Running && ValidServer(s.Name) {
 			names = append(names, s.Name)
 		}
@@ -634,7 +635,7 @@ func (d *Devin) find(ctx context.Context, target, known string) (pane, error) {
 	case len(hits) == 0:
 		// A Devin started outside `herdr agent start` has no session name in herdr
 		// (#302); it is not guessed from anything else.
-		return pane{}, connect.NewError(connect.CodeNotFound, fmt.Errorf("no herdr pane has session %q%s (a Devin started outside `herdr agent start` / `spawn-task --agent devin` carries no session name)%s", target, onServers(servers), unlisted(listed)))
+		return pane{}, connect.NewError(connect.CodeNotFound, fmt.Errorf("no herdr pane has session %q%s (a Devin started outside `herdr agent start` / `spawn-task --agent devin` carries no session name)%s", target, onServers(servers), unlisted(listed, known)))
 	case len(hits) > 1:
 		where := make([]string, len(hits))
 		for i, h := range hits {
@@ -647,11 +648,14 @@ func (d *Devin) find(ctx context.Context, target, known string) (pane, error) {
 	return hits[0], nil
 }
 
-// unlisted says, after a not-found, that only herdr's own choice was looked on
-// because the servers could not be listed: the target may be on another.
-func unlisted(listed bool) string {
-	if listed {
+// unlisted says, after a not-found, where alone it was looked because the servers
+// could not be listed: the target may be on another.
+func unlisted(listed bool, known string) string {
+	switch {
+	case listed:
 		return ""
+	case known != "":
+		return "; herdr did not list its servers (`herdr session list --json` failed), so only herdr server " + known + ", where it was found before, was looked on"
 	}
 	return "; herdr did not list its servers (`herdr session list --json` failed), so only herdr's own choice was looked on"
 }
