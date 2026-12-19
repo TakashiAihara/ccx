@@ -46,9 +46,20 @@ func CommandHerdr(ctx context.Context, args ...string) ([]byte, error) {
 		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
 			msg = strings.TrimSpace(msg + " " + string(exit.Stderr))
 		}
-		return out, fmt.Errorf("herdr %s: %v: %s", args[0], err, msg)
+		return out, fmt.Errorf("herdr %s: %v: %s", subcommand(args), err, msg)
 	}
 	return out, nil
+}
+
+// subcommand is the first word of args after a leading --session <name>.
+func subcommand(args []string) string {
+	if len(args) > 2 && args[0] == "--session" {
+		return args[2]
+	}
+	if len(args) == 0 {
+		return ""
+	}
+	return args[0]
 }
 
 // Request is one message to send.
@@ -163,11 +174,11 @@ func parseKeymap(b []byte) (Keymap, error) {
 
 // keymap reads the keymap of the Devin in pane, from the --config it was started
 // with if any.
-func (d *Devin) keymap(ctx context.Context, pane string) (Keymap, error) {
+func (d *Devin) keymap(ctx context.Context, p pane) (Keymap, error) {
 	if d.Keymap == nil {
 		return Keymap{Send: "enter"}, nil
 	}
-	path, err := d.configPath(ctx, pane)
+	path, err := d.configPath(ctx, p)
 	if err != nil {
 		return Keymap{}, err
 	}
@@ -185,8 +196,8 @@ func (d *Devin) keymap(ctx context.Context, pane string) (Keymap, error) {
 // (devin 3000.13.4). No devin among them is an error, not "no --config": reading
 // the default file then would be a guess. A Devin running a tool keeps the
 // foreground; the tool runs in a shell of its own (measured, devin 3000.13.4).
-func (d *Devin) configPath(ctx context.Context, pane string) (string, error) {
-	out, err := d.Herdr(ctx, "pane", "process-info", "--pane", pane)
+func (d *Devin) configPath(ctx context.Context, p pane) (string, error) {
+	out, err := d.on(ctx, p.Server, "pane", "process-info", "--pane", p.ID)
 	if err != nil {
 		return "", fmt.Errorf("herdr pane process-info: %w", err)
 	}
@@ -206,12 +217,12 @@ func (d *Devin) configPath(ctx context.Context, pane string) (string, error) {
 	found := false
 	var relative string
 	var relErr error
-	for _, p := range got.Result.ProcessInfo.Foreground {
-		if len(p.Argv) == 0 || filepath.Base(p.Argv[0]) != "devin" {
+	for _, proc := range got.Result.ProcessInfo.Foreground {
+		if len(proc.Argv) == 0 || filepath.Base(proc.Argv[0]) != "devin" {
 			continue
 		}
 		found = true
-		args := p.Argv[1:]
+		args := proc.Argv[1:]
 		for i, a := range args {
 			// What follows -- is the first prompt, not flags.
 			if a == "--" {
@@ -230,15 +241,15 @@ func (d *Devin) configPath(ctx context.Context, pane string) (string, error) {
 			if relative != "" {
 				continue
 			}
-			if p.Cwd == "" {
-				relErr = cmp.Or(relErr, fmt.Errorf("devin in pane %s has a relative --config %q and herdr gave no cwd to resolve it", pane, v))
+			if proc.Cwd == "" {
+				relErr = cmp.Or(relErr, fmt.Errorf("devin in pane %s has a relative --config %q and herdr gave no cwd to resolve it", p.ID, v))
 			} else {
-				relative = filepath.Join(p.Cwd, v)
+				relative = filepath.Join(proc.Cwd, v)
 			}
 		}
 	}
 	if !found {
-		return "", fmt.Errorf("herdr pane process-info lists no devin process in pane %s", pane)
+		return "", fmt.Errorf("herdr pane process-info lists no devin process in pane %s", p.ID)
 	}
 	if relative != "" {
 		return relative, nil
@@ -376,7 +387,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 	// A header sent before is already in the history; only a new one counts. Read
 	// before the screen, so the box is looked at right before typing.
 	lines := strconv.Itoa(historyLines(req.typed()))
-	before, err := d.Herdr(ctx, "agent", "read", p.ID, "--source", "recent-unwrapped", "--format", "text", "--lines", lines)
+	before, err := d.on(ctx, p.Server, "agent", "read", p.ID, "--source", "recent-unwrapped", "--format", "text", "--lines", lines)
 	if err != nil {
 		return connect.NewError(connect.CodeUnavailable, err)
 	}
@@ -386,14 +397,14 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 	// whatever agent runs in it now): look it up again before the last check.
 	if again, err := d.find(ctx, req.Target); err != nil {
 		return err
-	} else if again.ID != p.ID {
-		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s moved from pane %s to %s while sending; nothing was sent", req.Target, p.ID, again.ID))
+	} else if again.ID != p.ID || again.Server != p.Server {
+		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s moved from %s to %s while sending; nothing was sent", req.Target, p.where(), again.where()))
 	} else {
 		// Its status now, for the after-turn check and the start baseline.
 		p = again
 	}
 
-	screen, err := d.Herdr(ctx, "agent", "read", p.ID, "--source", "visible", "--format", "ansi")
+	screen, err := d.on(ctx, p.Server, "agent", "read", p.ID, "--source", "visible", "--format", "ansi")
 	if err != nil {
 		return connect.NewError(connect.CodeUnavailable, err)
 	}
@@ -406,7 +417,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 	// accept_line on ctrl-enter), so only a working one needs the keymap.
 	var km Keymap
 	if working {
-		if km, err = d.keymap(ctx, p.ID); err != nil {
+		if km, err = d.keymap(ctx, p); err != nil {
 			return connect.NewError(connect.CodeFailedPrecondition, err)
 		}
 	}
@@ -425,7 +436,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 	if queues {
 		// A same-header message the person sent on from the queue between the
 		// history read above and this screen is in the history now: count again.
-		hist, err := d.Herdr(ctx, "agent", "read", p.ID, "--source", "recent-unwrapped", "--format", "text", "--lines", lines)
+		hist, err := d.on(ctx, p.Server, "agent", "read", p.ID, "--source", "recent-unwrapped", "--format", "text", "--lines", lines)
 		if err != nil {
 			return connect.NewError(connect.CodeUnavailable, err)
 		}
@@ -439,7 +450,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 	if working {
 		// The keymap (and the recount) asked herdr since the screen was read: read
 		// it again, so the box check below is close to typing.
-		if screen, err = d.Herdr(ctx, "agent", "read", p.ID, "--source", "visible", "--format", "ansi"); err != nil {
+		if screen, err = d.on(ctx, p.Server, "agent", "read", p.ID, "--source", "visible", "--format", "ansi"); err != nil {
 			return connect.NewError(connect.CodeUnavailable, err)
 		}
 	}
@@ -453,7 +464,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 
 	beforeTyping()
 	*typed = true
-	if _, err := d.Herdr(ctx, "agent", "prompt", p.ID, header+"\n"+req.typed()); err != nil {
+	if _, err := d.on(ctx, p.Server, "agent", "prompt", p.ID, header+"\n"+req.typed()); err != nil {
 		// herdr may have written part of it before failing.
 		return connect.NewError(connect.CodeUnknown, err)
 	}
@@ -461,7 +472,7 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 	// A long body takes longer to paste and render.
 	wait := d.SentWait + time.Duration(len(req.typed())/(16<<10))*time.Second
 	if queues {
-		inQueue, err := d.waitQueued(ctx, p.ID, header, seen, lines, wait)
+		inQueue, err := d.waitQueued(ctx, p, header, seen, lines, wait)
 		if err != nil {
 			return err
 		}
@@ -470,30 +481,30 @@ func (d *Devin) typeIn(ctx context.Context, req Request, header string, emit fun
 			// The turn ended before Enter: it went in as to an idle Devin.
 			working = false
 		case req.Mode != ccxv1.DeliveryMode_DELIVERY_MODE_URGENT:
-			return emit(&ccxv1.SendResponse{State: ccxv1.SendResponse_STATE_SENT, Detail: "pane " + p.ID + "; was working, queued until its turn ends"})
+			return emit(&ccxv1.SendResponse{State: ccxv1.SendResponse_STATE_SENT, Detail: p.where() + "; was working, queued until its turn ends"})
 		default:
 			// accept_line sends everything queued, the person's own messages too.
-			if _, err := d.Herdr(ctx, "pane", "send-keys", p.ID, km.Send); err != nil {
+			if _, err := d.on(ctx, p.Server, "pane", "send-keys", p.ID, km.Send); err != nil {
 				return connect.NewError(connect.CodeUnknown, fmt.Errorf("the message is queued in pane %s but sending it on failed: %w", p.ID, err))
 			}
-			if err := d.waitSent(ctx, p.ID, header, seen, lines, wait); err != nil {
+			if err := d.waitSent(ctx, p, header, seen, lines, wait); err != nil {
 				return err
 			}
 			// Sent on at once, cutting into a running tool (devin 3000.12.57).
-			return emit(&ccxv1.SendResponse{State: ccxv1.SendResponse_STATE_SENT, Detail: "pane " + p.ID + "; was working, its queue was sent on now"})
+			return emit(&ccxv1.SendResponse{State: ccxv1.SendResponse_STATE_SENT, Detail: p.where() + "; was working, its queue was sent on now"})
 		}
-	} else if err := d.waitSent(ctx, p.ID, header, seen, lines, wait); err != nil {
+	} else if err := d.waitSent(ctx, p, header, seen, lines, wait); err != nil {
 		return err
 	}
 	if working {
 		// An urgent send to a Devin that was already working: its status cannot
 		// show this message being picked up, so sent is the last ack.
-		return emit(&ccxv1.SendResponse{State: ccxv1.SendResponse_STATE_SENT, Detail: "pane " + p.ID + "; was working, reads it at its next break"})
+		return emit(&ccxv1.SendResponse{State: ccxv1.SendResponse_STATE_SENT, Detail: p.where() + "; was working, reads it at its next break"})
 	}
-	if err := emit(&ccxv1.SendResponse{State: ccxv1.SendResponse_STATE_SENT, Detail: "pane " + p.ID}); err != nil {
+	if err := emit(&ccxv1.SendResponse{State: ccxv1.SendResponse_STATE_SENT, Detail: p.where()}); err != nil {
 		return err
 	}
-	state, detail := d.waitStarted(ctx, p.ID, p.Status)
+	state, detail := d.waitStarted(ctx, p, p.Status)
 	return emit(&ccxv1.SendResponse{State: state, Detail: detail})
 }
 
@@ -509,12 +520,126 @@ func headerLines(hist, header string) int {
 	return n
 }
 
-type pane struct{ ID, Agent, Status string }
+// pane is a herdr pane and the herdr server it was found on. herdr calls its
+// servers sessions; ccx says server, since session already means the agent's.
+// Server "" is herdr's own choice (no --session), used when the servers could not
+// be listed. Pane ids are per server, so every call on the pane names its server.
+type pane struct{ ID, Agent, Status, Server string }
 
-func (d *Devin) find(ctx context.Context, target string) (pane, error) {
-	out, err := d.Herdr(ctx, "pane", "list")
+// defaultServer is the server herdr runs when none is named.
+const defaultServer = "default"
+
+// where names the pane for an ack or an error: its id, and its server unless that
+// is the default one.
+func (p pane) where() string {
+	if p.Server == "" || p.Server == defaultServer {
+		return "pane " + p.ID
+	}
+	return "pane " + p.ID + " (herdr server " + p.Server + ")"
+}
+
+// on runs herdr against one server. herdr takes --session from anywhere before
+// "--", and it wins over an inherited HERDR_SOCKET_PATH (herdr 0.9.5,
+// session::configure_from_args); ccx puts it first.
+func (d *Devin) on(ctx context.Context, server string, args ...string) ([]byte, error) {
+	if server != "" {
+		args = append([]string{"--session", server}, args...)
+	}
+	return d.Herdr(ctx, args...)
+}
+
+// serverName is herdr's rule for a server name (herdr 0.9.5, session::validate_name):
+// ASCII letters, digits, '.', '_' and '-', at most 64 bytes, and not "." or "..".
+var serverName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// ValidServer says whether herdr takes name as a server name.
+func ValidServer(name string) bool {
+	return serverName.MatchString(name) && name != "." && name != ".."
+}
+
+// servers lists the running herdr servers. herdr runs one per repository (#379),
+// so a target can be on any of them. nil when herdr cannot list them or none runs:
+// the caller then asks herdr's own choice, as before servers were split.
+func (d *Devin) servers(ctx context.Context) []string {
+	out, err := d.Herdr(ctx, "session", "list", "--json")
 	if err != nil {
-		return pane{}, connect.NewError(connect.CodeUnavailable, err)
+		return nil
+	}
+	var got struct {
+		Sessions []struct {
+			Name    string `json:"name"`
+			Running bool   `json:"running"`
+		} `json:"sessions"`
+	}
+	if json.Unmarshal(out, &got) != nil {
+		return nil
+	}
+	var names []string
+	for _, s := range got.Sessions {
+		if s.Running && ValidServer(s.Name) {
+			names = append(names, s.Name)
+		}
+	}
+	return names
+}
+
+// find looks for the pane running target on every running herdr server. One
+// server that does not answer does not stop a target found on another; with no
+// pane found, its error is the answer, since the target may be there.
+func (d *Devin) find(ctx context.Context, target string) (pane, error) {
+	servers := d.servers(ctx)
+	if len(servers) == 0 {
+		servers = []string{""}
+	}
+	var hits []pane
+	var failed error
+	for _, server := range servers {
+		panes, err := d.panes(ctx, server)
+		if err != nil {
+			failed = cmp.Or(failed, err)
+			continue
+		}
+		for _, p := range panes {
+			if p.Session != nil && p.Session.Value == target {
+				hits = append(hits, pane{ID: p.ID, Agent: p.Agent, Status: p.Status, Server: server})
+			}
+		}
+	}
+	switch {
+	case len(hits) == 0 && failed != nil:
+		return pane{}, failed
+	case len(hits) == 0:
+		// A Devin started outside `herdr agent start` has no session name in herdr
+		// (#302); it is not guessed from anything else.
+		return pane{}, connect.NewError(connect.CodeNotFound, fmt.Errorf("no herdr pane has session %q%s (a Devin started outside `herdr agent start` / `spawn-task --agent devin` carries no session name)", target, onServers(servers)))
+	case len(hits) > 1:
+		where := make([]string, len(hits))
+		for i, h := range hits {
+			where[i] = h.where()
+		}
+		return pane{}, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%d herdr panes have session %q: %s", len(hits), target, strings.Join(where, ", ")))
+	case hits[0].Agent != "devin":
+		return pane{}, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%q is a %s session; only devin is delivered to yet (#301)", target, hits[0].Agent))
+	}
+	return hits[0], nil
+}
+
+// onServers names the servers looked on, when there were named ones.
+func onServers(servers []string) string {
+	if len(servers) == 1 && (servers[0] == "" || servers[0] == defaultServer) {
+		return ""
+	}
+	return " on herdr servers " + strings.Join(servers, ", ")
+}
+
+// panes is `herdr pane list` of one server.
+func (d *Devin) panes(ctx context.Context, server string) ([]paneJSON, error) {
+	out, err := d.on(ctx, server, "pane", "list")
+	if err != nil {
+		if server != "" {
+			err = fmt.Errorf("herdr server %s: %w", server, err)
+		}
+		return nil, connect.NewError(connect.CodeUnavailable, err)
 	}
 	var list struct {
 		Result struct {
@@ -522,25 +647,9 @@ func (d *Devin) find(ctx context.Context, target string) (pane, error) {
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(out, &list); err != nil {
-		return pane{}, connect.NewError(connect.CodeInternal, fmt.Errorf("herdr pane list: %w", err))
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("herdr pane list: %w", err))
 	}
-	var hits []pane
-	for _, p := range list.Result.Panes {
-		if p.Session != nil && p.Session.Value == target {
-			hits = append(hits, pane{ID: p.ID, Agent: p.Agent, Status: p.Status})
-		}
-	}
-	switch {
-	case len(hits) == 0:
-		// A Devin started outside `herdr agent start` has no session name in herdr
-		// (#302); it is not guessed from anything else.
-		return pane{}, connect.NewError(connect.CodeNotFound, fmt.Errorf("no herdr pane has session %q (a Devin started outside `herdr agent start` / `spawn-task --agent devin` carries no session name)", target))
-	case len(hits) > 1:
-		return pane{}, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%d herdr panes have session %q", len(hits), target))
-	case hits[0].Agent != "devin":
-		return pane{}, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%q is a %s session; only devin is delivered to yet (#301)", target, hits[0].Agent))
-	}
-	return hits[0], nil
+	return list.Result.Panes, nil
 }
 
 type paneJSON struct {
@@ -552,8 +661,8 @@ type paneJSON struct {
 	} `json:"agent_session"`
 }
 
-func (d *Devin) status(ctx context.Context, id string) (string, error) {
-	out, err := d.Herdr(ctx, "pane", "get", id)
+func (d *Devin) status(ctx context.Context, p pane) (string, error) {
+	out, err := d.on(ctx, p.Server, "pane", "get", p.ID)
 	if err != nil {
 		return "", err
 	}
@@ -577,16 +686,17 @@ func (d *Devin) status(ctx context.Context, id string) (string, error) {
 // empty box on only one side does not rule it out. A box that is not seen (a
 // dialog the message opened, or text too tall for the screen) is not taken as
 // sent; that ends as "may have been sent".
-func (d *Devin) waitSent(ctx context.Context, id, header string, seen int, lines string, wait time.Duration) error {
+func (d *Devin) waitSent(ctx context.Context, p pane, header string, seen int, lines string, wait time.Duration) error {
+	id := p.ID
 	deadline := time.Now().Add(wait)
 	// The wait bounds the herdr calls too, not only the looks between them: a
 	// stuck read would otherwise hold every other send behind the mutex.
 	wctx, cancel := context.WithDeadline(ctx, deadline.Add(time.Second))
 	defer cancel()
 	for {
-		if d.boxEmpty(wctx, id) {
-			hist, err := d.Herdr(wctx, "agent", "read", id, "--source", "recent-unwrapped", "--format", "text", "--lines", lines)
-			if err == nil && headerLines(string(hist), header) > seen && d.boxEmpty(wctx, id) {
+		if d.boxEmpty(wctx, p) {
+			hist, err := d.on(wctx, p.Server, "agent", "read", id, "--source", "recent-unwrapped", "--format", "text", "--lines", lines)
+			if err == nil && headerLines(string(hist), header) > seen && d.boxEmpty(wctx, p) {
 				return nil
 			}
 		}
@@ -602,18 +712,19 @@ func (d *Devin) waitSent(ctx context.Context, id, header string, seen int, lines
 
 // waitQueued waits for the message to show in Devin's queue with the box empty.
 // inQueue is false when it showed in the history instead.
-func (d *Devin) waitQueued(ctx context.Context, id, header string, seen int, lines string, wait time.Duration) (inQueue bool, err error) {
+func (d *Devin) waitQueued(ctx context.Context, p pane, header string, seen int, lines string, wait time.Duration) (inQueue bool, err error) {
+	id := p.ID
 	deadline := time.Now().Add(wait)
 	wctx, cancel := context.WithDeadline(ctx, deadline.Add(time.Second))
 	defer cancel()
 	for {
-		screen, err := d.Herdr(wctx, "agent", "read", id, "--source", "visible", "--format", "ansi")
+		screen, err := d.on(wctx, p.Server, "agent", "read", id, "--source", "visible", "--format", "ansi")
 		if err == nil && inputBox(string(screen)) == inputEmpty {
 			if queuedLines(string(screen), header) > 0 {
 				return true, nil
 			}
-			hist, err := d.Herdr(wctx, "agent", "read", id, "--source", "recent-unwrapped", "--format", "text", "--lines", lines)
-			if err == nil && headerLines(string(hist), header) > seen && d.boxEmpty(wctx, id) {
+			hist, err := d.on(wctx, p.Server, "agent", "read", id, "--source", "recent-unwrapped", "--format", "text", "--lines", lines)
+			if err == nil && headerLines(string(hist), header) > seen && d.boxEmpty(wctx, p) {
 				return false, nil
 			}
 		}
@@ -643,13 +754,13 @@ func queuedLines(screen, header string) int {
 // (a short answer can finish between two looks, and a permission prompt shows as
 // done, measured on devin 3000.12.57), but only when it was not done before the
 // prompt: a done left from the previous turn says nothing about this one.
-func (d *Devin) waitStarted(ctx context.Context, id, before string) (ccxv1.SendResponse_State, string) {
+func (d *Devin) waitStarted(ctx context.Context, p pane, before string) (ccxv1.SendResponse_State, string) {
 	deadline := time.Now().Add(d.StartWait)
 	wctx, cancel := context.WithDeadline(ctx, deadline.Add(time.Second))
 	defer cancel()
 	last := ""
 	for {
-		st, err := d.status(wctx, id)
+		st, err := d.status(wctx, p)
 		if err != nil {
 			last, _, _ = strings.Cut(err.Error(), "\n")
 		} else {
@@ -1074,8 +1185,8 @@ func refusedInBody(r rune) bool {
 	return unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r)
 }
 
-func (d *Devin) boxEmpty(ctx context.Context, id string) bool {
-	screen, err := d.Herdr(ctx, "agent", "read", id, "--source", "visible", "--format", "ansi")
+func (d *Devin) boxEmpty(ctx context.Context, p pane) bool {
+	screen, err := d.on(ctx, p.Server, "agent", "read", p.ID, "--source", "visible", "--format", "ansi")
 	return err == nil && inputBox(string(screen)) == inputEmpty
 }
 

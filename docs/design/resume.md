@@ -17,6 +17,12 @@ opened again in a herdr workspace, on the directory it ran in, with the conversa
 | the session is archived, without `--force` | someone folded it away on purpose |
 | there is no local transcript, it records no cwd, or that cwd is gone | the session would continue somewhere it did not run; repodirs are reclaimed by `gc` |
 
+When the cwd is in a repodir (`<root>/<host>/<owner>/<repo>/<id>`), it opens on that repository's herdr
+server, `<owner>.<repo>` (#379): every herdr call below then carries `--session <owner>.<repo>`, if
+`herdr session list --json` shows that server running. A server that is not running is not started;
+the session opens on herdr's own choice as before, and stderr says so. Outside a repodir, or with an
+owner holding a `.` (the name could not be split back), nothing changes.
+
 Then it runs `herdr workspace create --cwd <cwd> --label <label> --no-focus`, `herdr pane run <pane>
 "<command>"`, and polls `herdr pane get <pane>` (every second) until the pane has reported the agent
 (`[resume] agent`, `claude`) on every poll for 5 s; a poll herdr could not answer is not counted
