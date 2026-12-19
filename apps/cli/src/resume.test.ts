@@ -491,6 +491,14 @@ test("repodir の外の cwd では、サーバーの一覧も見ない", async (
   expect(servers.every((s) => s === undefined)).toBe(true);
 });
 
+test("サーバーで作った workspace の答えが読めなければ、確かめ方にもそのサーバーを添える", async () => {
+  await inRepodir();
+  const { herdr } = serverHerdr(SESSIONS({ "TakashiAihara.ccx": true }), { create: ok({ result: {} }) });
+  const e = await failure(resumeSession({ ...base, sessionId: ID, home, herdr, root: join(home, "repodirs") }));
+  expect(e.exitCode).toBe(4);
+  expect(e.message).toContain("check herdr --session TakashiAihara.ccx workspace list");
+});
+
 test("サーバーで開いて上がらなければ、閉じ方にもそのサーバーを添える", async () => {
   await inRepodir();
   const { herdr } = serverHerdr(SESSIONS({ "TakashiAihara.ccx": true }), { agents: [""] });

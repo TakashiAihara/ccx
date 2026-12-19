@@ -10,23 +10,31 @@
 
 import { relative, resolve, sep } from "node:path";
 
+import { isDirId } from "@ccx/core";
+
 /** herdr がサーバー名として受け取るか */
 export function validServer(name: string): boolean {
   return /^[A-Za-z0-9._-]{1,64}$/.test(name) && name !== "." && name !== "..";
 }
 
 /**
- * repodir (`<root>/<host>/<owner>/<repo>/<id>`、その下のディレクトリも含む) のサーバー名。repodir の外、owner に `.` が
- * あって分け直せない、herdr が受け取らない名前になる、のどれかなら undefined (サーバーを名指ししない)
+ * repodir (`<root>/<host>/<owner>/<repo>/<id>`、その下のディレクトリも含む) のサーバー名。repodir の外、owner が入れ子
+ * (GitLab の subgroup など、`<owner>` が `group/sub` になる) か `.` を含んで分け直せない、herdr が受け取らない名前に
+ * なる、のどれかなら undefined (サーバーを名指ししない)
  */
 export function serverForRepodir(cwd: string, root: string): string | undefined {
   const rel = relative(resolve(root), resolve(cwd));
   if (!rel || rel.startsWith("..")) return undefined;
-  const [host, owner, repo, id] = rel.split(sep);
+  const parts = rel.split(sep);
   // .mirror など、repodir でないもの
-  if (!host || !owner || !repo || !id || host.startsWith(".")) return undefined;
-  if (owner.includes(".")) return undefined;
-  const name = `${owner}.${repo}`;
+  if (!parts[0] || parts[0].startsWith(".")) return undefined;
+  // repodir の境目は dir-id。owner が入れ子だと repo の位置がずれるので、パスの位置ではなく dir-id から repo と owner を読む
+  const at = parts.findIndex((p, i) => i >= 3 && isDirId(p));
+  if (at < 0) return undefined;
+  const owner = parts.slice(1, at - 1);
+  const repo = parts[at - 1]!;
+  if (owner.length !== 1 || owner[0]!.includes(".")) return undefined;
+  const name = `${owner[0]}.${repo}`;
   return validServer(name) ? name : undefined;
 }
 

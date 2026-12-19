@@ -13,7 +13,7 @@ test("repodir のサーバー名は <owner>.<repo>、その下のディレクト
 });
 
 test("repo 名の . はそのまま残り、最初の . で owner と repo に分け直せる", () => {
-  const name = serverForRepodir(`${root}/github.com/TakashiAihara/foo.bar/01KX`, root)!;
+  const name = serverForRepodir(`${root}/github.com/TakashiAihara/foo.bar/01KXDGS6PVE009`, root)!;
   expect(name).toBe("TakashiAihara.foo.bar");
   const at = name.indexOf(".");
   expect([name.slice(0, at), name.slice(at + 1)]).toEqual(["TakashiAihara", "foo.bar"]);
@@ -24,13 +24,22 @@ test("repodir でなければ名指ししない", () => {
   expect(serverForRepodir(root, root)).toBeUndefined();
   expect(serverForRepodir(`${root}/github.com/TakashiAihara/ccx`, root)).toBeUndefined();
   expect(serverForRepodir(`${root}/.mirror/github.com/TakashiAihara/ccx.git`, root)).toBeUndefined();
-  expect(serverForRepodir(`${root}-other/github.com/TakashiAihara/ccx/01KX`, root)).toBeUndefined();
+  expect(serverForRepodir(`${root}-other/github.com/TakashiAihara/ccx/01KXDGS6PVE009`, root)).toBeUndefined();
+});
+
+test("入れ子の owner (GitLab の subgroup) は名指しせず、repo を取り違えない", () => {
+  expect(serverForRepodir(`${root}/gitlab.com/group/sub/app/01KXDGS6PVE009`, root)).toBeUndefined();
+  expect(serverForRepodir(`${root}/gitlab.com/group/sub/app/01KXDGS6PVE009/src`, root)).toBeUndefined();
+});
+
+test("dir-id の無いパスは repodir とみなさない", () => {
+  expect(serverForRepodir(`${root}/github.com/TakashiAihara/ccx/scratch`, root)).toBeUndefined();
 });
 
 test("owner に . があって分け直せない名前、herdr が受け取らない名前は名指ししない", () => {
-  expect(serverForRepodir(`${root}/git.example.com/my.org/repo/01KX`, root)).toBeUndefined();
-  expect(serverForRepodir(`${root}/github.com/${"o".repeat(40)}/${"r".repeat(30)}/01KX`, root)).toBeUndefined();
-  expect(serverForRepodir(`${root}/example.com/team/répo/01KX`, root)).toBeUndefined();
+  expect(serverForRepodir(`${root}/git.example.com/my.org/repo/01KXDGS6PVE009`, root)).toBeUndefined();
+  expect(serverForRepodir(`${root}/github.com/${"o".repeat(40)}/${"r".repeat(30)}/01KXDGS6PVE009`, root)).toBeUndefined();
+  expect(serverForRepodir(`${root}/example.com/team/répo/01KXDGS6PVE009`, root)).toBeUndefined();
 });
 
 test("サーバー名の規則は herdr のもの", () => {

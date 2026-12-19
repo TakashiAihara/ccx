@@ -196,8 +196,9 @@ export async function resumeSession(o: ResumeOptions): Promise<ResumeResult> {
   // 別の Claude home の session は、pane の claude も同じ home で開かないと transcript が見つからない
   const env = o.claudeConfigDir ? ["--env", `CLAUDE_CONFIG_DIR=${o.claudeConfigDir}`] : [];
   const createdRes = await herdr(["workspace", "create", "--cwd", cwd, "--label", label, ...env, "--no-focus"]);
+  const listHint = `check herdr ${onServer(server, ["workspace", "list"]).join(" ")}`;
   if (createdRes.timedOut) {
-    throw new ResumeError(`herdr workspace create did not answer in time; a workspace may have been created (check herdr workspace list)`, 4);
+    throw new ResumeError(`herdr workspace create did not answer in time; a workspace may have been created (${listHint})`, 4);
   }
   if (createdRes.code !== 0) throw new ResumeError(`herdr workspace create failed: ${said(createdRes)}`, 1);
   const workspaceId = dig(createdRes.stdout, "result", "workspace", "workspace_id");
@@ -205,7 +206,7 @@ export async function resumeSession(o: ResumeOptions): Promise<ResumeResult> {
   if (!workspaceId || !paneId) {
     // create は成功したと言っているので、workspace は在ると見る
     throw new ResumeError(
-      `herdr workspace create succeeded but its answer has no workspace id and pane id, so a workspace is likely left (check herdr workspace list): ${said(createdRes)}`,
+      `herdr workspace create succeeded but its answer has no workspace id and pane id, so a workspace is likely left (${listHint}): ${said(createdRes)}`,
       4,
     );
   }
