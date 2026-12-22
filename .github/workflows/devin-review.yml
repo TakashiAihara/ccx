@@ -1,0 +1,20 @@
+name: devin-review
+
+on:
+  schedule:
+    - cron: "17 17 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    permissions:
+      contents: read
+      issues: write
+    uses: TakashiAihara/devin-review/.github/workflows/review.yml@main
+    with:
+      model: swe-2-flash-max
+    secrets:
+      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
