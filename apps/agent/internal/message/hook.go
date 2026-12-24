@@ -355,7 +355,7 @@ func short(s string) string {
 // sendLater keeps req for the receiver's next turn. It types nothing, so it needs
 // no lock: the turn takes it through UserPromptSubmit (Hook).
 func (d *Devin) sendLater(ctx context.Context, req Request, wait time.Duration, emit func(*ccxv1.SendResponse) error, typed *bool) error {
-	if _, err := d.find(ctx, req.Target); err != nil {
+	if _, err := d.find(ctx, req.Target, ""); err != nil {
 		return err
 	}
 	h := d.hooks()
