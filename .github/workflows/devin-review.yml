@@ -16,5 +16,7 @@ jobs:
     uses: TakashiAihara/devin-review/.github/workflows/review.yml@main
     with:
       model: swe-2-flash-max
+      otel-logs-endpoint: ${{ vars.OTEL_LOGS_ENDPOINT }}
     secrets:
       DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+      OTEL_AUTHORIZATION: ${{ secrets.OTEL_AUTHORIZATION }}
