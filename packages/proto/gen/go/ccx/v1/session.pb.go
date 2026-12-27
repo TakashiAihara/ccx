@@ -26,8 +26,9 @@ type RenderRequest struct {
 	// A Claude Code or Devin CLI session id, by the same rule as
 	// GetSessionStatusRequest.session_id.
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// As GetSessionStatusRequest.claude_home: the home of a registered channel wins, and
-	// empty or relative means the agent's own.
+	// The session's CLAUDE_CONFIG_DIR, empty when it is unset. As
+	// GetSessionStatusRequest.claude_home: the home of a registered channel wins, and empty
+	// or relative means the agent's own.
 	ClaudeHome string `protobuf:"bytes,2,opt,name=claude_home,json=claudeHome,proto3" json:"claude_home,omitempty"`
 	// The JSON Claude Code gave the statusline, as text. It must be a JSON object ("{}"
 	// when there is none, as for Devin). This version checks that and reads nothing in it.
@@ -93,7 +94,9 @@ type RenderResponse struct {
 	// Whatever is not named, the statusline has to get by itself; that is how one
 	// statusline works with older and newer agents. A concern that is off is still named:
 	// its part says it is off (heartbeat.enabled). A value added to a part later gets a
-	// name of its own here, because an older agent already names the part.
+	// name of its own here, because an older agent already names the part. A name whose part
+	// is missing counts as not served: a client older than the agent drops fields it does
+	// not know.
 	Served []string `protobuf:"bytes,1,rep,name=served,proto3" json:"served,omitempty"`
 	// Without the `pinned` flag (docs/design/session-state.md), which SessionState does not
 	// carry; a statusline that shows it gets it under its own name in `served`.

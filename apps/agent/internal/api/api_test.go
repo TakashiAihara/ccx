@@ -984,6 +984,10 @@ func TestRenderRefusesWhatIsNotAJSONObjectOrASessionID(t *testing.T) {
 			t.Errorf("input %q: %v, want invalid_argument naming statusline_input", in, err)
 		}
 	}
+	// The input holds paths, and the error ends up in logs.
+	if err := CheckStatuslineInput(`{"cwd":"/home/secret-7731",`); err == nil || strings.Contains(err.Error(), "secret-7731") {
+		t.Errorf("error = %v, want one that does not quote the input", err)
+	}
 	_, err := s.Render(context.Background(), connect.NewRequest(&ccxv1.RenderRequest{SessionId: "../../etc", StatuslineInput: "{}"}))
 	if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(fmt.Sprint(err), "session_id") {
 		t.Errorf("bad session id: %v, want invalid_argument naming session_id", err)

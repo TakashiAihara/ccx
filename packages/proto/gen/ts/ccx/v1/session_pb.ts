@@ -29,8 +29,9 @@ export type RenderRequest = Message<"ccx.v1.RenderRequest"> & {
   sessionId: string;
 
   /**
-   * As GetSessionStatusRequest.claude_home: the home of a registered channel wins, and
-   * empty or relative means the agent's own.
+   * The session's CLAUDE_CONFIG_DIR, empty when it is unset. As
+   * GetSessionStatusRequest.claude_home: the home of a registered channel wins, and empty
+   * or relative means the agent's own.
    *
    * @generated from field: string claude_home = 2;
    */
@@ -61,7 +62,9 @@ export type RenderResponse = Message<"ccx.v1.RenderResponse"> & {
    * Whatever is not named, the statusline has to get by itself; that is how one
    * statusline works with older and newer agents. A concern that is off is still named:
    * its part says it is off (heartbeat.enabled). A value added to a part later gets a
-   * name of its own here, because an older agent already names the part.
+   * name of its own here, because an older agent already names the part. A name whose part
+   * is missing counts as not served: a client older than the agent drops fields it does
+   * not know.
    *
    * @generated from field: repeated string served = 1;
    */
@@ -91,9 +94,9 @@ export const RenderResponseSchema: GenMessage<RenderResponse> = /*@__PURE__*/
 /**
  * What a statusline needs from ccx-agent, in one call.
  *
- * Served on the unix socket only. This service will also carry a write, and the TCP
- * listener is reachable by other hosts that hold the API token, so the whole service
- * stays off it.
+ * Served on the unix socket only: it takes in what a session on this machine shows, which
+ * ccx-agent will keep, and the TCP listener is reachable by other hosts that hold the API
+ * token.
  *
  * @generated from service ccx.v1.SessionService
  */

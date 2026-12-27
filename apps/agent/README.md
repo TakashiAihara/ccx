@@ -63,10 +63,12 @@ ccx-agent status --session <id> [--json]
 
 ccx-agent render --session <id> [--timeout <dur>]
                    the same question from a statusline, with the JSON Claude Code
-                   gave it on stdin (at most 64 KiB, "{}" when there is none).
+                   gave it on stdin (at most 64 KiB; pass "{}" when there is none,
+                   an empty stdin is refused).
                    Prints the declared state, the heartbeat, and `served`: the
                    names of what this ccx-agent can answer. Exits 2 on a bad id or
-                   input, 1 when no answer came in time.
+                   input, 1 when there is no answer: serve down, too slow, older
+                   than render, or a stdin that was not closed in time.
 ```
 
 `render` is `ccx.v1.SessionService` (packages/proto/ccx/v1/session.proto), served on
