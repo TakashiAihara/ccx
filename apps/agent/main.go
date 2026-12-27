@@ -413,6 +413,10 @@ func cmdStatus(args []string) int {
 		fmt.Fprintf(os.Stderr, "ccx-agent status: --session %q is not a session id\n", *sid)
 		return 2
 	}
+	if *timeout <= 0 {
+		fmt.Fprintf(os.Stderr, "ccx-agent status: --timeout %v is not a positive duration\n", *timeout)
+		return 2
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	res, err := api.UnixClient(config.APISocket()).GetSessionStatus(ctx, connect.NewRequest(&ccxv1.GetSessionStatusRequest{
@@ -443,6 +447,10 @@ func cmdRender(args []string, stdin io.Reader) int {
 	}
 	if !api.ValidSessionID(*sid) {
 		fmt.Fprintf(os.Stderr, "ccx-agent render: --session %q is not a session id\n", *sid)
+		return 2
+	}
+	if *timeout <= 0 {
+		fmt.Fprintf(os.Stderr, "ccx-agent render: --timeout %v is not a positive duration\n", *timeout)
 		return 2
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)

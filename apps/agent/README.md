@@ -54,7 +54,7 @@ ccx-agent devin-hook
 ## Asking the agent (status API)
 
 ```text
-ccx-agent status --session <id> [--json]
+ccx-agent status --session <id> [--json] [--timeout <dur>]
                    ask the running serve about one session and print JSON:
                    its declared state (archived / label / task / role / metadata),
                    its heartbeat (enabled / listening / declared / wanted /
@@ -63,10 +63,12 @@ ccx-agent status --session <id> [--json]
 
 ccx-agent render --session <id> [--timeout <dur>]
                    the same question from a statusline, with the JSON Claude Code
-                   gave it on stdin (at most 64 KiB, "{}" when there is none).
+                   gave it on stdin (at most 64 KiB; pass "{}" when there is none,
+                   an empty stdin is refused).
                    Prints the declared state, the heartbeat, and `served`: the
-                   names of what this ccx-agent can answer. Exits 2 on a bad id or
-                   input, 1 when no answer came in time.
+                   names of what this ccx-agent can answer. Exits 2 on a bad id,
+                   input or --timeout, 1 when there is no answer: serve down, too
+                   slow, older than render, or a stdin not read in time.
 ```
 
 `render` is `ccx.v1.SessionService` (packages/proto/ccx/v1/session.proto), served on

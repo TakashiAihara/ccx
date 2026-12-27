@@ -76,6 +76,8 @@ Every mistake in the founding session was a thinking mind over-reading a true si
 
 A fact is `context at 85%`. A recommendation is `so wrap up and hand off`. ccx-agent sends the first and never the second — deciding what to do about 85% is a session's job (or a person's). Same for ntfy: `rate limit recovered` is a fact worth pushing; `so start three more workers` is not ccx-agent's to say.
 
+ccx-agent does not draw either. It answers with values; a statusline or a herdr pane is a view outside ccx that asks for them (`statusline-snapshot.md`, decided 2026-12-27).
+
 This keeps the deterministic layer honest. The moment a daemon starts advising, it has smuggled a judgement into a place that cannot be held accountable for one.
 
 ## The invariant everything rests on

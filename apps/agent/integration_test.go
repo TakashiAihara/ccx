@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -331,6 +332,8 @@ func TestIntegration_RenderClient(t *testing.T) {
 	// A writer that keeps the pipe open is under --timeout as well.
 	stalled := exec.Command(bin, "render", "--session", sid, "--timeout", "100ms")
 	stalled.Env = env
+	var stalledOut, stalledErr strings.Builder
+	stalled.Stdout, stalled.Stderr = &stalledOut, &stalledErr
 	pipe, err := stalled.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -342,8 +345,40 @@ func TestIntegration_RenderClient(t *testing.T) {
 	_ = stalled.Wait()
 	guard.Stop()
 	_ = pipe.Close()
-	if code := stalled.ProcessState.ExitCode(); code != 1 {
-		t.Errorf("stdin left open: exit %d, want 1 (-1 is the test's own kill)", code)
+	if code := stalled.ProcessState.ExitCode(); code != 1 || stalledOut.Len() != 0 || !strings.Contains(stalledErr.String(), "within 100ms") {
+		t.Errorf("stdin left open: exit %d stdout %q stderr %q, want 1 (-1 is the test's own kill), nothing, and the timeout", code, &stalledOut, &stalledErr)
+	}
+
+	// An agent that accepts and never answers is under it too, for render and status.
+	silent := filepath.Join(work, "silent.sock")
+	ln, err := net.Listen("unix", silent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	for _, sub := range []string{"render", "status"} {
+		for _, c := range []struct {
+			timeout string
+			code    int
+			stderr  string
+			atLeast time.Duration
+		}{{"1200ms", 1, "deadline_exceeded", time.Second}, {"0s", 2, "--timeout 0s", 0}, {"-1s", 2, "--timeout -1s", 0}} {
+			start := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			cmd := exec.CommandContext(ctx, bin, sub, "--session", sid, "--timeout", c.timeout)
+			cmd.Env = append(append([]string{}, env...), "CCX_API_SOCKET="+silent)
+			cmd.Stdin = strings.NewReader("{}")
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			out, _ := cmd.Output()
+			cancel()
+			if code := cmd.ProcessState.ExitCode(); code != c.code || len(out) != 0 || !strings.Contains(stderr.String(), c.stderr) {
+				t.Errorf("%s --timeout %s: exit %d stdout %q stderr %q, want %d naming %s", sub, c.timeout, code, out, &stderr, c.code, c.stderr)
+			}
+			if took := time.Since(start); took < c.atLeast {
+				t.Errorf("%s --timeout %s gave up after %v: not the timeout it was given", sub, c.timeout, took)
+			}
+		}
 	}
 
 	serve := startServe(t, bin, env)
@@ -391,6 +426,6 @@ func TestIntegration_RenderClient(t *testing.T) {
 	b, err := cmd.Output()
 	got.Declared.Label = ""
 	if jerr := json.Unmarshal(b, &got); err != nil || jerr != nil || got.Declared.Label != "render-other-home" {
-		t.Errorf("render with another CLAUDE_CONFIG_DIR: %s (%v), want label render-other-home", b, err)
+		t.Errorf("render with another CLAUDE_CONFIG_DIR: %s (%v, %v), want label render-other-home", b, err, jerr)
 	}
 }

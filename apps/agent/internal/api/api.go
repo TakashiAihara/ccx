@@ -7,8 +7,8 @@
 // center's write credential). One protocol for both, so a field added is added once.
 //
 // The unix socket also serves MessageService, which types into other sessions, and
-// SessionService, which will carry a write (session.proto). The TCP listener serves
-// neither: other hosts can reach it.
+// SessionService, which takes in what this machine's sessions show (session.proto). The
+// TCP listener serves neither: other hosts can reach it.
 package api
 
 import (
