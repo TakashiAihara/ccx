@@ -994,7 +994,7 @@ func TestRenderRefusesWhatIsNotAJSONObjectOrASessionID(t *testing.T) {
 	}
 }
 
-// SessionService will carry a write: the TCP side does not serve it, even with
+// SessionService takes in what this machine shows: the TCP side does not serve it, even with
 // the token, while AgentService beside it still answers.
 func TestSessionServiceOnlyOnTheUnixSocket(t *testing.T) {
 	work := shortDir(t)

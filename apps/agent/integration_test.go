@@ -361,7 +361,9 @@ func TestIntegration_RenderClient(t *testing.T) {
 			timeout string
 			code    int
 			stderr  string
-		}{{"100ms", 1, "deadline_exceeded"}, {"0s", 2, "--timeout 0s"}} {
+			atLeast time.Duration
+		}{{"1200ms", 1, "deadline_exceeded", time.Second}, {"0s", 2, "--timeout 0s", 0}, {"-1s", 2, "--timeout -1s", 0}} {
+			start := time.Now()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			cmd := exec.CommandContext(ctx, bin, sub, "--session", sid, "--timeout", c.timeout)
 			cmd.Env = append(append([]string{}, env...), "CCX_API_SOCKET="+silent)
@@ -372,6 +374,9 @@ func TestIntegration_RenderClient(t *testing.T) {
 			cancel()
 			if code := cmd.ProcessState.ExitCode(); code != c.code || len(out) != 0 || !strings.Contains(stderr.String(), c.stderr) {
 				t.Errorf("%s --timeout %s: exit %d stdout %q stderr %q, want %d naming %s", sub, c.timeout, code, out, &stderr, c.code, c.stderr)
+			}
+			if took := time.Since(start); took < c.atLeast {
+				t.Errorf("%s --timeout %s gave up after %v: not the timeout it was given", sub, c.timeout, took)
 			}
 		}
 	}

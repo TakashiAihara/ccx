@@ -94,9 +94,9 @@ type RenderResponse struct {
 	// Whatever is not named, the statusline has to get by itself; that is how one
 	// statusline works with older and newer agents. A concern that is off is still named:
 	// its part says it is off (heartbeat.enabled). A value added to a part later gets a
-	// name of its own here, because an older agent already names the part. A name whose part
-	// is missing counts as not served: a client older than the agent drops fields it does
-	// not know.
+	// name of its own here, because an older agent already names the part. Read a named
+	// value by its own key, and take a missing key as not served: a ccx-agent CLI older
+	// than the serve it asks drops fields it does not know. (null is served, with no value.)
 	Served []string `protobuf:"bytes,1,rep,name=served,proto3" json:"served,omitempty"`
 	// Without the `pinned` flag (docs/design/session-state.md), which SessionState does not
 	// carry; a statusline that shows it gets it under its own name in `served`.

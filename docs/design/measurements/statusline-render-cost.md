@@ -28,7 +28,7 @@ Step 0 of `../statusline-snapshot.md`. Measured on 2026-12-07 on an 8-core Linux
 | cr usage | 7.1 | agent probe (repo) |
 | CI | 6.6 | agent probe (repo-branch) |
 | docker count | 6.5 | agent probe (machine) |
-| herdr push | 5.0 | ccx-agent sends to the pane |
+| herdr push | 5.0 | stays in the view |
 | cache countdown, human id, kaneo task | 3.3-4.1 each | statusline input / view-local / agent probe |
 | rate-limit reset times | 1.9, but not exercised: the input carried no rate limits | statusline input |
 
@@ -59,3 +59,17 @@ bash -c 'PS4="+\${EPOCHREALTIME} \${LINENO} \${BASH_LINENO[*]} |"; BASH_XTRACEFD
 - Process starts: `strace -f -ttt -qq -e trace=execve,exit_group`, counting successful `execve`, including any `bg_cached` refresh a run started. Times under `strace` are 2-3 times the untraced ones and are not used.
 - A `bg_cached` refresh started during a traced run inherits the trace descriptor, so its lines can interleave with the render's and move a few ms between neighbouring lines. The total stays the render's wall time, and the traced totals (369-415 ms) sit close to the untraced 338-398 ms.
 - Running the statusline this way also does what a render does: it starts `bg_cached` refreshes and pushes to the herdr pane of the session it was given.
+
+## The render call
+
+`ccx-agent render` and `status` (v0.1.1-rc.96, 2026-12-27), called one after another from a script, process start included. An isolated `ccx-agent serve`, the callers and N busy loops were pinned to the same core of an 8-core machine; the session had 5 metadata files, the statusline input was `{}` and the spool was empty. `version` starts the same binary and asks nothing. Milliseconds, median / longest; no call failed.
+
+| Busy loops | Calls | render | status | version |
+|---|---|---|---|---|
+| 0 | 60 | 3.5 / 4.6 | 3.5 / 4.7 | 2.8 / 4.5 |
+| 4 | 60 | 25.0 / 30.1 | 20.1 / 30.2 | 15.3 / 22.4 |
+| 8 | 60 | 37.3 / 55.9 | 33.9 / 53.0 | 27.2 / 48.0 |
+| 30 | 28 | 176.3 / 260.5 | 175.4 / 185.1 | 128.5 / 172.6 |
+
+- Most of a call is starting the process. A view that speaks to the socket itself would save that part.
+- Not measured: stalled disk I/O, and a spool with a backlog.
