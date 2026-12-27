@@ -930,19 +930,20 @@ func TestMessageServiceOffWithoutAHandler(t *testing.T) {
 }
 
 // Render answers over the unix socket with the declared state in the home it was
-// asked about, and names the parts it filled: heartbeat only when that concern is on.
+// asked about, and names what it can answer: a heartbeat concern that is off is still
+// named, and says it is off.
 func TestRenderOverUnixSocket(t *testing.T) {
 	home := t.TempDir()
 	write(t, filepath.Join(home, "sessions", sid, "label"), "render-label-7\n")
 	write(t, filepath.Join(home, "sessions", sid, "meta", "render_key"), "v-4417\n")
+	write(t, filepath.Join(home, "sessions", sid, "heartbeat"), "off\n")
 
 	for _, c := range []struct {
 		name string
 		hb   *heartbeat.Concern
-		want []string
 	}{
-		{"heartbeat on", heartbeat.New(config.Config{Heartbeat: config.Heartbeat{Interval: 50 * time.Minute}}, t.Logf), []string{"declared", "heartbeat"}},
-		{"heartbeat off", nil, []string{"declared"}},
+		{"heartbeat on", heartbeat.New(config.Config{Heartbeat: config.Heartbeat{Interval: 50 * time.Minute}}, t.Logf)},
+		{"heartbeat off", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			work := shortDir(t)
@@ -963,10 +964,10 @@ func TestRenderOverUnixSocket(t *testing.T) {
 			if res.Msg.Declared.GetLabel() != "render-label-7" || res.Msg.Declared.GetMetadata()["render_key"] != "v-4417" {
 				t.Errorf("declared = %v", res.Msg.Declared)
 			}
-			if !slices.Equal(res.Msg.Served, c.want) {
-				t.Errorf("served = %q, want %q", res.Msg.Served, c.want)
+			if want := []string{"declared", "heartbeat"}; !slices.Equal(res.Msg.Served, want) {
+				t.Errorf("served = %q, want %q", res.Msg.Served, want)
 			}
-			if res.Msg.Heartbeat.GetEnabled() != (c.hb != nil) {
+			if res.Msg.Heartbeat.GetEnabled() != (c.hb != nil) || res.Msg.Heartbeat.GetDeclared() != "off" {
 				t.Errorf("heartbeat = %v", res.Msg.Heartbeat)
 			}
 		})
@@ -977,15 +978,15 @@ func TestRenderRefusesWhatIsNotAJSONObjectOrASessionID(t *testing.T) {
 	home := t.TempDir()
 	write(t, filepath.Join(home, "sessions", sid, "label"), "x")
 	s := &Server{ClaudeHome: home}
-	for _, in := range []string{"", "   ", "not json", "[1]", `"s"`, "1", "null", `{"a":`} {
+	for _, in := range []string{"", "   ", "not json", "[1]", `"s"`, "1", "null", `{"a":`, "{} {}", "{\"a\":\"\xff\"}"} {
 		_, err := s.Render(context.Background(), connect.NewRequest(&ccxv1.RenderRequest{SessionId: sid, StatuslineInput: in}))
 		if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(fmt.Sprint(err), "statusline_input") {
 			t.Errorf("input %q: %v, want invalid_argument naming statusline_input", in, err)
 		}
 	}
 	_, err := s.Render(context.Background(), connect.NewRequest(&ccxv1.RenderRequest{SessionId: "../../etc", StatuslineInput: "{}"}))
-	if connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Errorf("bad session id: %v, want invalid_argument", err)
+	if connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(fmt.Sprint(err), "session_id") {
+		t.Errorf("bad session id: %v, want invalid_argument naming session_id", err)
 	}
 }
 
@@ -1006,13 +1007,20 @@ func TestSessionServiceOnlyOnTheUnixSocket(t *testing.T) {
 	}
 	waitDial(t, "unix", cfg.APISocketPath)
 
+	_, err := SessionClient(cfg.APISocketPath).Render(ctx, connect.NewRequest(&ccxv1.RenderRequest{
+		SessionId: sid, StatuslineInput: `{"pad":"` + strings.Repeat("x", 2*MaxStatuslineInput) + `"}`,
+	}))
+	if connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Errorf("a request over the limit: %v, want resource_exhausted", err)
+	}
+
 	withToken := connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, r connect.AnyRequest) (connect.AnyResponse, error) {
 			r.Header().Set("Authorization", "Bearer tok-tok-tok-tok-tok")
 			return next(ctx, r)
 		}
 	}))
-	_, err := ccxv1connect.NewSessionServiceClient(http.DefaultClient, "http://"+addr, withToken).Render(ctx,
+	_, err = ccxv1connect.NewSessionServiceClient(http.DefaultClient, "http://"+addr, withToken).Render(ctx,
 		connect.NewRequest(&ccxv1.RenderRequest{SessionId: sid, StatuslineInput: "{}"}))
 	if connect.CodeOf(err) != connect.CodeUnimplemented {
 		t.Errorf("Render over TCP: %v, want unimplemented", err)

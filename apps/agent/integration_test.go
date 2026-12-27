@@ -312,7 +312,8 @@ func TestIntegration_RenderClient(t *testing.T) {
 		_ = cmd.Run()
 		return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
 	}
-	huge := `{"pad":"` + strings.Repeat("x", 65537) + `"}`
+	sized := func(n int) string { return `{"pad":"` + strings.Repeat("x", n-len(`{"pad":""}`)) + `"}` }
+	huge := sized(65537)
 
 	if out, _, code := render(sid, "{}"); out != "" || code != 1 {
 		t.Errorf("serve down: out=%q exit=%d, want empty and 1", out, code)
@@ -320,8 +321,29 @@ func TestIntegration_RenderClient(t *testing.T) {
 	if _, _, code := render("not_an_id", "{}"); code != 2 {
 		t.Errorf("malformed id with serve down: exit %d, want 2", code)
 	}
-	if _, errOut, code := render(sid, huge); code != 2 || errOut == "" {
-		t.Errorf("oversized stdin with serve down: exit %d stderr %q, want 2 and a message", code, errOut)
+	if out, errOut, code := render(sid, huge); out != "" || code != 2 || !strings.Contains(errOut, "over 65536 bytes") {
+		t.Errorf("oversized stdin with serve down: out %q exit %d stderr %q, want 2 and a message", out, code, errOut)
+	}
+	if out, errOut, code := render(sid, "not json"); out != "" || code != 2 || !strings.Contains(errOut, "statusline_input") {
+		t.Errorf("non-JSON stdin with serve down: out %q exit %d stderr %q, want 2 naming statusline_input", out, code, errOut)
+	}
+
+	// A writer that keeps the pipe open is under --timeout as well.
+	stalled := exec.Command(bin, "render", "--session", sid, "--timeout", "100ms")
+	stalled.Env = env
+	pipe, err := stalled.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stalled.Start(); err != nil {
+		t.Fatal(err)
+	}
+	guard := time.AfterFunc(10*time.Second, func() { _ = stalled.Process.Kill() })
+	_ = stalled.Wait()
+	guard.Stop()
+	_ = pipe.Close()
+	if code := stalled.ProcessState.ExitCode(); code != 1 {
+		t.Errorf("stdin left open: exit %d, want 1 (-1 is the test's own kill)", code)
 	}
 
 	serve := startServe(t, bin, env)
@@ -345,19 +367,15 @@ func TestIntegration_RenderClient(t *testing.T) {
 	if _, _, code := render("not_an_id", "{}"); code != 2 {
 		t.Errorf("malformed id with serve up: exit %d, want 2", code)
 	}
-	if _, errOut, code := render(sid, huge); code != 2 || errOut == "" {
+	if _, errOut, code := render(sid, huge); code != 2 || !strings.Contains(errOut, "over 65536 bytes") {
 		t.Errorf("oversized stdin with serve up: exit %d stderr %q, want 2 and a message", code, errOut)
 	}
-	if _, errOut, code := render(sid, "not json"); code != 1 || !strings.Contains(errOut, "statusline_input") {
-		t.Errorf("non-JSON stdin: exit %d stderr %q, want 1 naming statusline_input", code, errOut)
+	if _, errOut, code := render(sid, "not json"); code != 2 || !strings.Contains(errOut, "statusline_input") {
+		t.Errorf("non-JSON stdin: exit %d stderr %q, want 2 naming statusline_input", code, errOut)
 	}
 
 	// An input of exactly 64 KiB passes the CLI and must also fit the service's limit.
-	atLimit := `{"pad":"` + strings.Repeat("x", 65536-len(`{"pad":""}`)) + `"}`
-	if len(atLimit) != 65536 {
-		t.Fatalf("atLimit is %d bytes", len(atLimit))
-	}
-	if out, errOut, code := render(sid, atLimit); code != 0 || !strings.Contains(out, "render-it-label") {
+	if out, errOut, code := render(sid, sized(65536)); code != 0 || !strings.Contains(out, "render-it-label") {
 		t.Errorf("64 KiB stdin: exit %d stderr %q, want 0 and the label", code, errOut)
 	}
 
@@ -371,7 +389,8 @@ func TestIntegration_RenderClient(t *testing.T) {
 	cmd.Env = append(append([]string{}, env...), "CLAUDE_CONFIG_DIR="+other)
 	cmd.Stdin = strings.NewReader("{}")
 	b, err := cmd.Output()
-	if err != nil || !strings.Contains(string(b), `"label":"render-other-home"`) {
+	got.Declared.Label = ""
+	if jerr := json.Unmarshal(b, &got); err != nil || jerr != nil || got.Declared.Label != "render-other-home" {
 		t.Errorf("render with another CLAUDE_CONFIG_DIR: %s (%v), want label render-other-home", b, err)
 	}
 }

@@ -21,23 +21,24 @@ export const file_ccx_v1_session: GenFile = /*@__PURE__*/
  */
 export type RenderRequest = Message<"ccx.v1.RenderRequest"> & {
   /**
-   * Claude Code または Devin CLI の session id。GetSessionStatusRequest.session_id と同じ規則。
+   * A Claude Code or Devin CLI session id, by the same rule as
+   * GetSessionStatusRequest.session_id.
    *
    * @generated from field: string session_id = 1;
    */
   sessionId: string;
 
   /**
-   * GetSessionStatusRequest.claude_home と同じ扱い (空または相対なら agent の既定、
-   * channel が登録済みならその home が優先)。
+   * As GetSessionStatusRequest.claude_home: the home of a registered channel wins, and
+   * empty or relative means the agent's own.
    *
    * @generated from field: string claude_home = 2;
    */
   claudeHome: string;
 
   /**
-   * Claude Code が statusline に渡した JSON。文字列のまま受け取り、この版の ccx は中身を解釈しない。
-   * JSON のオブジェクトでなければ拒否する。
+   * The JSON Claude Code gave the statusline, as text. It must be a JSON object ("{}"
+   * when there is none, as for Devin). This version checks that and reads nothing in it.
    *
    * @generated from field: string statusline_input = 3;
    */
@@ -56,14 +57,20 @@ export const RenderRequestSchema: GenMessage<RenderRequest> = /*@__PURE__*/
  */
 export type RenderResponse = Message<"ccx.v1.RenderResponse"> & {
   /**
-   * この ccx-agent が埋めた snapshot の部品の名前。statusline が古い agent にも新しい agent にも
-   * 話しかけるので、名前が無い部品は statusline が自分で取る必要がある、と分かるようにする。
+   * The names of what this ccx-agent knows how to answer: "declared" and "heartbeat".
+   * Whatever is not named, the statusline has to get by itself; that is how one
+   * statusline works with older and newer agents. A concern that is off is still named:
+   * its part says it is off (heartbeat.enabled). A value added to a part later gets a
+   * name of its own here, because an older agent already names the part.
    *
    * @generated from field: repeated string served = 1;
    */
   served: string[];
 
   /**
+   * Without the `pinned` flag (docs/design/session-state.md), which SessionState does not
+   * carry; a statusline that shows it gets it under its own name in `served`.
+   *
    * @generated from field: ccx.v1.SessionState declared = 2;
    */
   declared?: SessionState | undefined;
@@ -82,17 +89,17 @@ export const RenderResponseSchema: GenMessage<RenderResponse> = /*@__PURE__*/
   messageDesc(file_ccx_v1_session, 1);
 
 /**
- * statusline が 1 回の問い合わせで必要な値を ccx-agent から受け取る口。
+ * What a statusline needs from ccx-agent, in one call.
  *
- * unix socket でだけ serve する。この service には後で書き込みを伴う RPC を足すので、
- * TCP の listener (API token を持つ別ホストの呼び手が届く) に書き込みを出さないために、
- * service ごと TCP に載せない。
+ * Served on the unix socket only. This service will also carry a write, and the TCP
+ * listener is reachable by other hosts that hold the API token, so the whole service
+ * stays off it.
  *
  * @generated from service ccx.v1.SessionService
  */
 export const SessionService: GenService<{
   /**
-   * 1 session の statusline に要る値を返す。読むだけで、何も保存しない。
+   * The values one session's statusline shows. This version stores nothing.
    *
    * @generated from rpc ccx.v1.SessionService.Render
    */

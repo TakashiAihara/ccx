@@ -51,7 +51,8 @@ export const WakeResponseSchema: GenMessage<WakeResponse> = /*@__PURE__*/
  */
 export type GetSessionStatusRequest = Message<"ccx.v1.GetSessionStatusRequest"> & {
   /**
-   * Claude Code の session id (8-4-4-4-12、小文字)。先頭一致は受けない。
+   * Claude Code の session id (8-4-4-4-12、小文字) か Devin CLI の session id (小文字の
+   * 2 語、aback-ring の形)。先頭一致は受けない。
    *
    * @generated from field: string session_id = 1;
    */

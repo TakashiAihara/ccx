@@ -23,13 +23,14 @@ const (
 
 type RenderRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Claude Code または Devin CLI の session id。GetSessionStatusRequest.session_id と同じ規則。
+	// A Claude Code or Devin CLI session id, by the same rule as
+	// GetSessionStatusRequest.session_id.
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// GetSessionStatusRequest.claude_home と同じ扱い (空または相対なら agent の既定、
-	// channel が登録済みならその home が優先)。
+	// As GetSessionStatusRequest.claude_home: the home of a registered channel wins, and
+	// empty or relative means the agent's own.
 	ClaudeHome string `protobuf:"bytes,2,opt,name=claude_home,json=claudeHome,proto3" json:"claude_home,omitempty"`
-	// Claude Code が statusline に渡した JSON。文字列のまま受け取り、この版の ccx は中身を解釈しない。
-	// JSON のオブジェクトでなければ拒否する。
+	// The JSON Claude Code gave the statusline, as text. It must be a JSON object ("{}"
+	// when there is none, as for Devin). This version checks that and reads nothing in it.
 	StatuslineInput string `protobuf:"bytes,3,opt,name=statusline_input,json=statuslineInput,proto3" json:"statusline_input,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -88,9 +89,14 @@ func (x *RenderRequest) GetStatuslineInput() string {
 
 type RenderResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// この ccx-agent が埋めた snapshot の部品の名前。statusline が古い agent にも新しい agent にも
-	// 話しかけるので、名前が無い部品は statusline が自分で取る必要がある、と分かるようにする。
-	Served        []string         `protobuf:"bytes,1,rep,name=served,proto3" json:"served,omitempty"`
+	// The names of what this ccx-agent knows how to answer: "declared" and "heartbeat".
+	// Whatever is not named, the statusline has to get by itself; that is how one
+	// statusline works with older and newer agents. A concern that is off is still named:
+	// its part says it is off (heartbeat.enabled). A value added to a part later gets a
+	// name of its own here, because an older agent already names the part.
+	Served []string `protobuf:"bytes,1,rep,name=served,proto3" json:"served,omitempty"`
+	// Without the `pinned` flag (docs/design/session-state.md), which SessionState does not
+	// carry; a statusline that shows it gets it under its own name in `served`.
 	Declared      *SessionState    `protobuf:"bytes,2,opt,name=declared,proto3" json:"declared,omitempty"`
 	Heartbeat     *HeartbeatStatus `protobuf:"bytes,3,opt,name=heartbeat,proto3" json:"heartbeat,omitempty"`
 	unknownFields protoimpl.UnknownFields

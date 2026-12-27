@@ -4,7 +4,7 @@ ccx-agent is the one holder of every value the statusline and the herdr agents p
 
 ## Why
 
-- Goal: make one render cheap enough that the statusline's `refreshInterval` can be turned back on, so idle sessions redraw too. Today one render costs 338-398 ms of wall time and 81-83 process starts (claude-config `statusline-command.sh` on an 8-core machine, 2026-12-07, value by value in `measurements/statusline-render-cost.md`; an earlier count on 2026-11-29 gave 370-428 ms, 0.32 s of CPU and 71 process starts). With `refreshInterval` on, every session would pay that at every interval.
+- Goal: make one render cheap enough that the statusline's `refreshInterval` can be turned back on, so idle sessions redraw too. Today one render costs 338-398 ms of wall time and 81-83 process starts (claude-config `statusline-command.sh` on an 8-core machine, 2026-12-07, value by value in `measurements/statusline-render-cost.md`; an earlier count on 2026-11-29 gave 370-428 ms, 0.32 s of CPU and 71 process starts). With `refreshInterval` on, every session would pay that at every interval. Those are the shell version's numbers; the Bun / TS version that replaced it does the same fetching and took 387-477 ms (8 runs through a preview wrapper, 2026-12-27).
 - Today the statusline is fetcher, store and view at once. Each render runs `git` 8-9 times, `df`, `akapen list`, `jq` on several files and `ccx-agent status`; `bg_cached` starts `gh`, `docker ps`, `rc-status`, `claude auth status`, cost and quota scripts in the background when a machine-wide `/tmp` cache is past its TTL.
 - The herdr agents pane only changes when something renders or a hook runs: the statusline and hooks call `herdr pane report-metadata` themselves. A session that stopped (a `Stop` hook decided why) is not redrawn, so `herdr-stopped-token.sh` exists only to push that one value to the pane. Devin has no statusline at all, so its pane values come from `devin-herdr`, a Python copy of the statusline's rules.
 - A session's activity (running, waiting, stopped and why) has four writers today (the Stop hook, resume's re-judging, `devin-herdr`, the statusline), each writing files the others read.
@@ -35,7 +35,7 @@ sequenceDiagram
 
 - One call per render, as today. The call carries the statusline input and returns the session snapshot. Everything else is already in memory; the handler forks nothing.
 - No network on the render path and none on the agents pane path. The view never asks the center: center probe readings reach it only through what the local ccx-agent last pulled. When the center is down, the statusline and the pane still draw what the local ccx-agent holds, and center probe readings show their age.
-- While ccx-agent runs, ccx's declared-state files under `~/.claude/sessions/<id>/` (`session-state.md`) are written by it only. Other files there (a hook's own, such as a label history) are not ccx's and are left alone. Hooks and the ccx CLI send values over the unix socket; ccx-agent keeps writing the files so a restart, the reaper and older readers still find them. With no ccx-agent, the CLI writes the files itself, as today (`scope.md`: the local thing works with the central pieces absent).
+- While ccx-agent runs, ccx's declared-state files under `~/.claude/sessions/<id>/` (`session-state.md`) are written by it only. Other files there (a hook's own, such as claude-config's `label-history.json`) are not ccx's and are left alone. Hooks and the ccx CLI send values over the unix socket; ccx-agent keeps writing the files so a restart, the reaper and older readers still find them. With no ccx-agent, the CLI writes the files itself, as today (`scope.md`: the local thing works with the central pieces absent).
 
 ## Routes
 
@@ -132,9 +132,9 @@ flowchart TD
 
 ## The render call
 
-- `Render` in `SessionService`, on the unix socket only. The CLI reads the statusline input from stdin: `ccx-agent render --session <id> < input.json`. Like the declared-value request, it carries the session's Claude home. From step 4 it also carries whether `CLAUDE_CONFIG_DIR` was set, because the account file is `~/.claude.json` when it is unset and `<dir>/.claude.json` when it is set, even to `~/.claude`; that file ties rate limits and the login email to the right account. A sampled input is 1252 bytes; the CLI reads at most 64 KiB of stdin and the service accepts requests up to 128 KiB.
-- ccx-agent keeps the latest input per session (and the rate limits per account). Renders of one session are handled one at a time and the last to arrive is kept. The input carries nothing that orders it, so two overlapping renders can arrive in the opposite order to the one Claude Code produced them in, and a late render can roll context or cost back until the next render. This is accepted rather than ordered by a time the statusline stamps, which would only say when it read the input. In the first version (step 1) render checks the input and keeps nothing; keeping starts with its first reader, the agents pane (step 3).
-- ccx-agent merges the input with what it holds and returns the snapshot. The snapshot names the values this ccx-agent serves, so during a mixed-version rollout the statusline knows which ones it must still fetch itself rather than show nothing. The shape was settled with the statusline's Bun / TS version, its first reader: `served`, `declared` (metadata values as text, which ccx does not interpret) and `heartbeat` as `GetSessionStatus` returns it. The statusline input is not returned; the statusline draws from its own stdin.
+- `Render` in `SessionService`, on the unix socket only. The CLI reads the statusline input from stdin: `ccx-agent render --session <id> < input.json`. Like the declared-value request, it carries the session's `CLAUDE_CONFIG_DIR`; empty means it was unset, and ccx-agent then reads its own home. The difference matters from step 4: the account file, which ties rate limits and the login email to the right account, is `~/.claude.json` when the variable is unset and `<dir>/.claude.json` when it is set, even to `~/.claude`. A sampled input is 1252 bytes; the CLI reads at most 64 KiB of stdin and the service accepts requests up to 128 KiB. A caller's mistake (the id, an input that is not a JSON object or is too large) exits 2; no answer in time exits 1, and so does a ccx-agent older than render (`unimplemented`), so a statusline moves from `status` to `render` only once its machine's ccx-agent has it.
+- In the first version (step 1) render checks the input and keeps nothing; keeping starts with its first reader, the agents pane (step 3). From then on ccx-agent keeps the latest input per session (and the rate limits per account). Renders of one session are handled one at a time and the last to arrive is kept. The input carries nothing that orders it, so two overlapping renders can arrive in the opposite order to the one Claude Code produced them in, and a late render can roll context or cost back until the next render. This is accepted rather than ordered by a time the statusline stamps, which would only say when it read the input.
+- ccx-agent merges the input with what it holds and returns the snapshot. The snapshot names the values this ccx-agent serves, so during a mixed-version rollout the statusline knows which ones it must still fetch itself rather than show nothing. The shape was settled with the statusline's Bun / TS version, its first reader: `served`, `declared` (metadata values as text, which ccx does not interpret) and `heartbeat` as `GetSessionStatus` returns it. `collect` is left to `status`: the statusline does not show it. The statusline input is not returned; the statusline draws from its own stdin.
 
 ## The agents pane
 
@@ -148,8 +148,8 @@ flowchart TD
 
 - The statusline shows nothing for the values ccx-agent serves and marks the agent as unreachable (today's 🛰️✗). It does not fetch them itself. This is the rule `session-state.md` already set for declared state, applied to every value, git branch and load included.
 - This does not break `scope.md`'s promise that the local thing works with the central pieces absent: that promise is about acting (`ccx session ...` still writes, through the fallback above). The statusline is a view of ccx-agent, and an absent agent is shown as absent.
-- A render that exceeds the budget (today `--timeout 500ms`) is the same as the agent being down. #189 (status takes up to 2 s under host load) is a prerequisite of step 1.
-- Mixed versions across machines: the statusline drops its own fetching of a value only after every machine runs a ccx-agent that serves it (#195 is how a lagging machine is noticed).
+- A render that exceeds the budget (today `--timeout 500ms`) is the same as the agent being down. #189 (status takes up to 2 s under host load) is a prerequisite of moving values behind render (steps 4-5), not of render itself: render does not count the spool as status does, and at load 5 it answered 60 of 60 calls within 8.0 ms (2026-12-27). Heavy load is still to measure.
+- Mixed versions across machines: a statusline that uses ccx-agent keeps fetching a value itself until `served` names it (#195 is how a lagging machine is noticed).
 
 ## Probes
 
@@ -218,23 +218,23 @@ scope = "machine"
 
 ## What the center keeps
 
-- A copy of what ccx-agent holds per machine and per session (the session snapshot: declared values, statusline input, built-ins and agent probe readings), sent asynchronously when it changes (not per render: an active session renders 300-430 times an hour), and machine values at most once a minute. The center keeps the latest; history (#83) is a later decision.
+- A copy of what ccx-agent holds per machine and per session (the session snapshot and the latest statusline input), sent asynchronously when it changes (not per render: an active session renders 300-430 times an hour), and machine values at most once a minute. The center keeps the latest; history (#83) is a later decision.
 - Rate limits per Claude account, keyed by login email. Percentages are account-wide already, so "what is left" is one report, not a sum. Reports from several machines arrive out of order, so arrival does not decide: per window, a report with a later `resets_at` replaces the kept one, and with the same `resets_at` the higher `used_percentage` is kept (usage only grows inside a window). `resets_at` is compared to the minute, so a second of rounding does not open a new window, and a report whose `resets_at` is already past, or further ahead than the window's length, is dropped. ccx-agent keeps its per-account value by the same rule. The email stays on the user's LAN, like every other collected field.
 - Center probe readings, which agents pull.
 - Rendering and pane updates make no call to the center; center probe readings are shown from what ccx-agent last pulled. Showing another machine's sessions in one pane, if wanted later, is the local ccx-agent pulling them from the center and serving them locally.
 
 ## Steps
 
-Each step lands on its own. The statusline drops its own fetching of a value only after every machine's ccx-agent serves it. Its Bun / TS version was to replace the shell one once render served every value; it replaced it before step 1 instead, with the fetching ported along, so steps 1-5 each remove a part of that fetching. That version and the hooks it came with live in their own repo; "claude-config" in the table covers it.
+Each step lands on its own. Where the user's config says to use ccx-agent, the statusline stops fetching a value itself once ccx-agent serves it. The Bun / TS version replaced the shell one before step 1, with the fetching ported along, and it keeps that fetching for users without ccx-agent (decided 2026-12-27): the source is chosen by config, never switched because ccx-agent failed to answer. That version and the hooks it came with live in their own repo; "claude-config" in the table covers it.
 
 | Step | What | Repos | Needs |
 |---|---|---|---|
 | 0 | Measure one render value by value (ms, process starts), and `ccx-agent status` at idle and under load (#189). Done at load 5-13 (`measurements/statusline-render-cost.md`); heavy load still to measure | claude-config, ccx | - |
-| 1 | The declared-value RPC and the render RPC; `ccx session ...` writes through ccx-agent | ccx | 0, #189 |
+| 1 | The declared-value RPC and the render RPC; `ccx session ...` writes through ccx-agent | ccx | 0 |
 | 2 | Activity and why it stopped as declared values; the Stop hook and resume's re-judging send to ccx-agent (the statusline and `devin-herdr` stop writing it) | claude-config, ccx | 1, and claude-config's split of the state mark into two slots |
 | 3 | ccx-agent sends to the agents pane; keys to tokens from the user's config; the statusline and helpers stop calling herdr | ccx, claude-config | 2, 4 |
-| 4 | Built-ins: machine, git, login email per Claude home, session memory, turns, Devin's session values | ccx | 1 |
-| 5 | Agent probes; claude-config drops `bg_cached` for moved values | ccx, claude-config | 1, 4 (repo and branch come from the git built-in) |
+| 4 | Built-ins: machine, git, login email per Claude home, session memory, turns, Devin's session values | ccx | 1, #189 |
+| 5 | Agent probes; claude-config stops running `bg_cached` for moved values when it uses ccx-agent | ccx, claude-config | 1, 4 (repo and branch come from the git built-in) |
 | 6 | Copies to the center, and center probes pulled by agents | ccx | 4, 5 |
 | 7 | Turn `refreshInterval` back on. Measure one render (one round trip and drawing) under host load, estimate CPU for all sessions × interval, then choose the interval | claude-config | 1-6 |
 
@@ -261,7 +261,8 @@ Each step lands on its own. The statusline drops its own fetching of a value onl
 
 ## Open
 
-- How the statusline knows where and how to draw a probe reading. ccx gives the key and the reading no meaning, and a reading cannot carry colour or a link itself (ESC is refused): decided with the statusline before step 5.
+- Which session id wins when `--session` and the `session_id` inside the statusline input differ. Harmless while render keeps nothing; decided in step 3, before it does.
+- How a probe reading says its colour or link. Which key is drawn where is the statusline's own config (decided 2026-12-27), ccx gives the reading no meaning, and a reading cannot carry escape sequences (ESC is refused): decided with that config before step 5.
 - Whether a render started by `refreshInterval` gets fresh statusline input (rate limits, context). If not, those stay stale while idle; checked before step 7.
 - How the herdr pane id is followed when herdr compacts ids (#94), now that ccx-agent sends to the pane from outside it.
 - How ccx-agent notices a herdr restart (and a changed socket for running sessions) so it can send its values again: decided in step 3.

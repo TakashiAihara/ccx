@@ -431,12 +431,9 @@ func cmdStatus(args []string) int {
 	return 0
 }
 
-// maxRenderInput bounds what render reads from stdin, so a pipe that never ends
-// does not grow the request without limit.
-const maxRenderInput = 64 << 10
-
 // cmdRender hands the statusline's stdin to the running serve and prints what
-// it answers. As with status, serve down prints nothing on stdout and exits 1.
+// it answers. As with status, serve down prints nothing on stdout and exits 1, and a
+// caller's mistake (the id, the input) is 2 whether or not serve is up.
 func cmdRender(args []string, stdin io.Reader) int {
 	fs := flag.NewFlagSet("render", flag.ContinueOnError)
 	sid := fs.String("session", "", "Claude Code or Devin CLI session id")
@@ -448,18 +445,40 @@ func cmdRender(args []string, stdin io.Reader) int {
 		fmt.Fprintf(os.Stderr, "ccx-agent render: --session %q is not a session id\n", *sid)
 		return 2
 	}
-	// One byte past the limit tells exactly the limit from more.
-	in, err := io.ReadAll(io.LimitReader(stdin, maxRenderInput+1))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "ccx-agent render: reading stdin: %v\n", err)
-		return 1
-	}
-	if len(in) > maxRenderInput {
-		fmt.Fprintf(os.Stderr, "ccx-agent render: stdin is over %d bytes\n", maxRenderInput)
-		return 2
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+	type read struct {
+		b   []byte
+		err error
+	}
+	// Read aside, so a writer that never closes the pipe is under the timeout too; the
+	// process exits right after and takes a stuck read with it.
+	got := make(chan read, 1)
+	go func() {
+		// One byte past the limit tells exactly the limit from more.
+		b, err := io.ReadAll(io.LimitReader(stdin, api.MaxStatuslineInput+1))
+		got <- read{b, err}
+	}()
+	var in []byte
+	select {
+	case r := <-got:
+		if r.err != nil {
+			fmt.Fprintf(os.Stderr, "ccx-agent render: reading stdin: %v\n", r.err)
+			return 1
+		}
+		in = r.b
+	case <-ctx.Done():
+		fmt.Fprintf(os.Stderr, "ccx-agent render: stdin was not closed within %v\n", *timeout)
+		return 1
+	}
+	if len(in) > api.MaxStatuslineInput {
+		fmt.Fprintf(os.Stderr, "ccx-agent render: stdin is over %d bytes\n", api.MaxStatuslineInput)
+		return 2
+	}
+	if err := api.CheckStatuslineInput(string(in)); err != nil {
+		fmt.Fprintf(os.Stderr, "ccx-agent render: %v\n", err)
+		return 2
+	}
 	res, err := api.SessionClient(config.APISocket()).Render(ctx, connect.NewRequest(&ccxv1.RenderRequest{
 		SessionId: *sid, ClaudeHome: os.Getenv("CLAUDE_CONFIG_DIR"), StatuslineInput: string(in),
 	}))

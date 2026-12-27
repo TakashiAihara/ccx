@@ -39,7 +39,7 @@ const (
 
 // SessionServiceClient is a client for the ccx.v1.SessionService service.
 type SessionServiceClient interface {
-	// 1 session の statusline に要る値を返す。読むだけで、何も保存しない。
+	// The values one session's statusline shows. This version stores nothing.
 	Render(context.Context, *connect.Request[v1.RenderRequest]) (*connect.Response[v1.RenderResponse], error)
 }
 
@@ -75,7 +75,7 @@ func (c *sessionServiceClient) Render(ctx context.Context, req *connect.Request[
 
 // SessionServiceHandler is an implementation of the ccx.v1.SessionService service.
 type SessionServiceHandler interface {
-	// 1 session の statusline に要る値を返す。読むだけで、何も保存しない。
+	// The values one session's statusline shows. This version stores nothing.
 	Render(context.Context, *connect.Request[v1.RenderRequest]) (*connect.Response[v1.RenderResponse], error)
 }
 

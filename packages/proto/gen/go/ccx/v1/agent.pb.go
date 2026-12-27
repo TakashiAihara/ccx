@@ -98,7 +98,8 @@ func (*WakeResponse) Descriptor() ([]byte, []int) {
 
 type GetSessionStatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Claude Code の session id (8-4-4-4-12、小文字)。先頭一致は受けない。
+	// Claude Code の session id (8-4-4-4-12、小文字) か Devin CLI の session id (小文字の
+	// 2 語、aback-ring の形)。先頭一致は受けない。
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// その session の CLAUDE_CONFIG_DIR。空または相対なら agent の既定 (~/.claude)。
 	// agent は systemd の下で別の環境を持つので、session 側が知っている値を渡す。
