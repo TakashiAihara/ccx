@@ -126,7 +126,7 @@ flowchart TD
 
 - The ccx CLI writes them and ccx-agent reads them on each request, as it does today (`ReadDeclared`). A change is in the next answer without anybody telling ccx-agent, and a request costs a few file reads (`measurements/statusline-render-cost.md`, "The render call").
 - Nothing tells ccx-agent that a value changed, because nothing in it waits for one: it draws nothing, and it reads the files when asked.
-- A hook that writes one of these files itself (the view's hooks write `meta/stopped` today) is read the same way, but the center does not hear of it: only the CLI reports. Which of a session's hooks wins when a slow `Stop` finishes after the next `UserPromptSubmit` is settled where they write, in the view.
+- The view's hooks write through the CLI too (`ccx session meta set stopped=...`), so the center hears of a session's activity as of any other declared value. Which of a session's hooks wins when a slow `Stop` finishes after the next `UserPromptSubmit` is settled where they write, in the view.
 - Session ids of both products are accepted (#373, done in #374).
 
 ## The render call
@@ -149,7 +149,7 @@ flowchart TD
 
 - With ccx-agent chosen as the source and no answer, the statusline shows nothing for every value it knows how to take from ccx-agent, and marks the agent as unreachable (today's 🛰️✗). It fetches a value itself only when an answer came that does not name it, or when it has no way to take that value from ccx-agent yet. This is the rule `session-state.md` already set for declared state, applied to every value, git branch and load included.
 - This does not break `scope.md`'s promise that the local thing works with the central pieces absent: that promise is about acting (`ccx session ...` writes the files itself, with or without ccx-agent). The statusline is a view of ccx-agent, and an absent agent is shown as absent.
-- A render that exceeds the budget (today `--timeout 500ms`) is the same as the agent being down. #189 (status took up to 2 s under host load) does not come from a busy CPU alone: with 30 busy loops on the one core that ccx-agent and its caller ran on, no render took more than 261 ms (`measurements/statusline-render-cost.md`). What is left to suspect is stalled disk I/O, which was not measured. So #189 stays open but does not hold a step back.
+- A render that exceeds the budget (today `--timeout 500ms`) is the same as the agent being down. #189 (status took up to 2 s under host load) does not come from a busy CPU alone: with 30 busy loops on the one core that ccx-agent and its caller ran on, no render took more than 261 ms (`measurements/statusline-render-cost.md`). The cause is still unknown: stalled disk I/O, a spool with a backlog and requests queueing inside ccx-agent were not measured. It has to be settled before the view takes from render what it reads or fetches locally today, since those values now survive a stalled agent and then would not. Building the values in ccx-agent does not wait for it.
 - Mixed versions across machines: a statusline that uses ccx-agent keeps fetching a value itself until `served` names it (#195 is how a lagging machine is noticed).
 
 ## Probes
@@ -232,10 +232,10 @@ Each step lands on its own. Where the user's config says to use ccx-agent, the s
 |---|---|---|---|
 | 0 | Measure one render value by value (ms, process starts), and `ccx-agent status` at idle and under load (#189). Done at load 5-13 (`measurements/statusline-render-cost.md`); a busy CPU on 2026-12-27; stalled I/O not measured | claude-config, ccx | - |
 | 1 | The render RPC. Done (#376) | ccx | 0 |
-| 2 | The view takes declared values and activity from render instead of `status` and the files | view | 1 |
+| 2 | The view takes declared values and activity from render instead of `status` and the files | view | 1, #189 |
 | 3 | One place in the view builds the pane's rows and calls herdr, for the statusline, the hooks and Devin. It takes a value from the snapshot once `served` names it, and until then from where the view gets it today | view | 2 |
-| 4 | Built-ins: machine, git, login email per Claude home, session memory, turns, Devin's session values | ccx | 1 |
-| 5 | Agent probes; the view stops running its own fetches for moved values when it uses ccx-agent | ccx, view | 1, 4 (repo and branch come from the git built-in) |
+| 4 | Built-ins: machine, git, login email per Claude home, session memory, turns, Devin's session values | ccx | 1 (#189 before the view uses them) |
+| 5 | Agent probes; the view stops running its own fetches for moved values when it uses ccx-agent | ccx, view | 1, 4 (repo and branch come from the git built-in), #189 for the view's part |
 | 6 | Copies to the center, and center probes pulled by agents | ccx | 4, 5 |
 | 7 | Turn `refreshInterval` back on. Measure one render (one round trip, drawing, and the pane's report when a row changed) under host load, estimate CPU for all sessions × interval, then choose the interval | view | 1-6 |
 
