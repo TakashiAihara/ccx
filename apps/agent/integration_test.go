@@ -281,3 +281,116 @@ func TestIntegration_StatusClient(t *testing.T) {
 		t.Errorf("status output: %s (%v)", out, err)
 	}
 }
+
+// `ccx-agent render` against the real serve: the statusline's stdin goes in, the
+// declared state comes out; a caller's mistake is 2, serve down is 1 with nothing
+// on stdout.
+func TestIntegration_RenderClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs the real ccx-agent binary")
+	}
+	bin := buildAgent(t)
+	work := testsock.Dir(t)
+	home := filepath.Join(work, "claude")
+	const sid = "00000000-0000-4000-8000-0000000000bb"
+	if err := os.MkdirAll(filepath.Join(home, "sessions", sid), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(home, "sessions", sid, "label"), []byte("render-it-label\n"), 0o644)
+	env := append(os.Environ(),
+		"CCX_HUB_URL=", "CCX_SOCKET="+filepath.Join(work, "s.sock"), "CCX_SPOOL="+filepath.Join(work, "spool"),
+		"CLAUDE_CONFIG_DIR="+home,
+		"CCX_API_SOCKET="+filepath.Join(work, "a.sock"), "CCX_CHANNEL_SOCKET="+filepath.Join(work, "c.sock"),
+		"CCX_API_LISTEN=", "CCX_CONFIG="+filepath.Join(work, "config.toml"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+	)
+	render := func(session, stdin string) (string, string, int) {
+		cmd := exec.Command(bin, "render", "--session", session)
+		cmd.Env = env
+		cmd.Stdin = strings.NewReader(stdin)
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		_ = cmd.Run()
+		return stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
+	}
+	sized := func(n int) string { return `{"pad":"` + strings.Repeat("x", n-len(`{"pad":""}`)) + `"}` }
+	huge := sized(65537)
+
+	if out, _, code := render(sid, "{}"); out != "" || code != 1 {
+		t.Errorf("serve down: out=%q exit=%d, want empty and 1", out, code)
+	}
+	if _, _, code := render("not_an_id", "{}"); code != 2 {
+		t.Errorf("malformed id with serve down: exit %d, want 2", code)
+	}
+	if out, errOut, code := render(sid, huge); out != "" || code != 2 || !strings.Contains(errOut, "over 65536 bytes") {
+		t.Errorf("oversized stdin with serve down: out %q exit %d stderr %q, want 2 and a message", out, code, errOut)
+	}
+	if out, errOut, code := render(sid, "not json"); out != "" || code != 2 || !strings.Contains(errOut, "statusline_input") {
+		t.Errorf("non-JSON stdin with serve down: out %q exit %d stderr %q, want 2 naming statusline_input", out, code, errOut)
+	}
+
+	// A writer that keeps the pipe open is under --timeout as well.
+	stalled := exec.Command(bin, "render", "--session", sid, "--timeout", "100ms")
+	stalled.Env = env
+	pipe, err := stalled.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stalled.Start(); err != nil {
+		t.Fatal(err)
+	}
+	guard := time.AfterFunc(10*time.Second, func() { _ = stalled.Process.Kill() })
+	_ = stalled.Wait()
+	guard.Stop()
+	_ = pipe.Close()
+	if code := stalled.ProcessState.ExitCode(); code != 1 {
+		t.Errorf("stdin left open: exit %d, want 1 (-1 is the test's own kill)", code)
+	}
+
+	serve := startServe(t, bin, env)
+	defer serve.kill()
+	var out string
+	var code int
+	for i := 0; i < 150; i++ {
+		if out, _, code = render(sid, `{"model":{"id":"m"}}`); code == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var got struct {
+		Served   []string
+		Declared struct{ Label string }
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 || got.Declared.Label != "render-it-label" ||
+		len(got.Served) != 2 || got.Served[0] != "declared" || got.Served[1] != "heartbeat" {
+		t.Errorf("render output: %s (exit %d, %v)", out, code, err)
+	}
+	if _, _, code := render("not_an_id", "{}"); code != 2 {
+		t.Errorf("malformed id with serve up: exit %d, want 2", code)
+	}
+	if _, errOut, code := render(sid, huge); code != 2 || !strings.Contains(errOut, "over 65536 bytes") {
+		t.Errorf("oversized stdin with serve up: exit %d stderr %q, want 2 and a message", code, errOut)
+	}
+	if _, errOut, code := render(sid, "not json"); code != 2 || !strings.Contains(errOut, "statusline_input") {
+		t.Errorf("non-JSON stdin: exit %d stderr %q, want 2 naming statusline_input", code, errOut)
+	}
+
+	// An input of exactly 64 KiB passes the CLI and must also fit the service's limit.
+	if out, errOut, code := render(sid, sized(65536)); code != 0 || !strings.Contains(out, "render-it-label") {
+		t.Errorf("64 KiB stdin: exit %d stderr %q, want 0 and the label", code, errOut)
+	}
+
+	// The CLI names its own CLAUDE_CONFIG_DIR; serve's default home is another one.
+	other := filepath.Join(work, "other-claude")
+	if err := os.MkdirAll(filepath.Join(other, "sessions", sid), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(other, "sessions", sid, "label"), []byte("render-other-home\n"), 0o644)
+	cmd := exec.Command(bin, "render", "--session", sid)
+	cmd.Env = append(append([]string{}, env...), "CLAUDE_CONFIG_DIR="+other)
+	cmd.Stdin = strings.NewReader("{}")
+	b, err := cmd.Output()
+	got.Declared.Label = ""
+	if jerr := json.Unmarshal(b, &got); err != nil || jerr != nil || got.Declared.Label != "render-other-home" {
+		t.Errorf("render with another CLAUDE_CONFIG_DIR: %s (%v), want label render-other-home", b, err)
+	}
+}

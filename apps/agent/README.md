@@ -56,14 +56,22 @@ ccx-agent devin-hook
 ```text
 ccx-agent status --session <id> [--json]
                    ask the running serve about one session and print JSON:
-                   its declared state (archived / label / task / metadata),
+                   its declared state (archived / label / task / role / metadata),
                    its heartbeat (enabled / listening / declared / wanted /
                    registered / next / sent / idleReason / beatsSinceReal),
                    and collect (spool backlog, last reach of the center).
+
+ccx-agent render --session <id> [--timeout <dur>]
+                   the same question from a statusline, with the JSON Claude Code
+                   gave it on stdin (at most 64 KiB, "{}" when there is none).
+                   Prints the declared state, the heartbeat, and `served`: the
+                   names of what this ccx-agent can answer. Exits 2 on a bad id or
+                   input, 1 when no answer came in time.
 ```
 
-serve answers `ccx.v1.AgentService` (packages/proto/ccx/v1/agent.proto) with one
-handler on two listeners:
+`render` is `ccx.v1.SessionService` (packages/proto/ccx/v1/session.proto), served on
+the unix socket only. `status` is `ccx.v1.AgentService`
+(packages/proto/ccx/v1/agent.proto), one handler on two listeners:
 
 - a unix socket (`ccx-api.sock`, mode 0600), always on. This is what statusline
   uses. With serve down, `ccx-agent status` prints nothing and exits 1 (a

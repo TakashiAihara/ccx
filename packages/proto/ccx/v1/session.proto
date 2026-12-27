@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package ccx.v1;
+
+import "ccx/v1/agent.proto";
+import "ccx/v1/fleet.proto";
+
+// What a statusline needs from ccx-agent, in one call.
+//
+// Served on the unix socket only. This service will also carry a write, and the TCP
+// listener is reachable by other hosts that hold the API token, so the whole service
+// stays off it.
+service SessionService {
+  // The values one session's statusline shows. This version stores nothing.
+  rpc Render(RenderRequest) returns (RenderResponse);
+}
+
+message RenderRequest {
+  // A Claude Code or Devin CLI session id, by the same rule as
+  // GetSessionStatusRequest.session_id.
+  string session_id = 1;
+  // As GetSessionStatusRequest.claude_home: the home of a registered channel wins, and
+  // empty or relative means the agent's own.
+  string claude_home = 2;
+  // The JSON Claude Code gave the statusline, as text. It must be a JSON object ("{}"
+  // when there is none, as for Devin). This version checks that and reads nothing in it.
+  string statusline_input = 3;
+}
+
+message RenderResponse {
+  // The names of what this ccx-agent knows how to answer: "declared" and "heartbeat".
+  // Whatever is not named, the statusline has to get by itself; that is how one
+  // statusline works with older and newer agents. A concern that is off is still named:
+  // its part says it is off (heartbeat.enabled). A value added to a part later gets a
+  // name of its own here, because an older agent already names the part.
+  repeated string served = 1;
+  // Without the `pinned` flag (docs/design/session-state.md), which SessionState does not
+  // carry; a statusline that shows it gets it under its own name in `served`.
+  SessionState declared = 2;
+  HeartbeatStatus heartbeat = 3;
+}
