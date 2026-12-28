@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { dirIdToDate, isDirId } from "./dirid.ts";
 import { git } from "./git.ts";
+import type { Landed } from "./landed.ts";
 import {
   loadMeta,
   loadState,
@@ -26,11 +27,25 @@ import { claudeHome } from "./session-state.ts";
 /** この時間だけ session の JSONL が更新されていなければ、生きていないとみなす */
 export const SESSION_IDLE_MS = 15 * 60 * 1000;
 
+/** どの remote ref にも無い commit を持つローカルブランチ */
+export type UnpushedBranch = {
+  branch: string;
+  commits: number;
+  /** 中身が上流に入っているか (#220)。走査では見ない (高い) ので無い。gc.ts の checkBranches が入れる */
+  landed?: Landed;
+};
+
 export type GitState = {
   branch: string | null;
   dirty: boolean;
   /** upstream に無い commit の数。upstream 自体が無ければ、全 commit を数えない代わりに null */
   unpushed: number | null;
+  /**
+   * unpushed に出ないローカルブランチのうち、どの remote ref にも無い commit を持つもの (#370)。
+   * 今のブランチも、unpushed が 0 なら見る (ローカルのブランチを upstream にしていると 0 になる)。
+   * 調べられなければ null
+   */
+  unpushedBranches: UnpushedBranch[] | null;
   hasUpstream: boolean;
   stashes: number;
 };
@@ -128,6 +143,23 @@ async function sessionState(path: string, idleMs: number, homes: string[]): Prom
   };
 }
 
+/** どの remote ref にも無い commit を持つローカルブランチ。skip は unpushed で数え済みのブランチ */
+async function unpushedBranches(path: string, skip: string | null): Promise<UnpushedBranch[]> {
+  // ほとんどの repodir には無い。1 回で済ませ、あるときだけブランチごとに数える
+  if (!(await git(["rev-list", "-1", "--branches", "--not", "--remotes"], path))) return [];
+
+  // refname:short は同名の tag があると heads/x になるので、全体を取って自分で削る
+  const refs = (await git(["for-each-ref", "--format=%(refname)", "refs/heads"], path)).split("\n").filter(Boolean);
+  const out: UnpushedBranch[] = [];
+  for (const ref of refs) {
+    const branch = ref.slice("refs/heads/".length);
+    if (branch === skip) continue;
+    const commits = Number(await git(["rev-list", "--count", ref, "--not", "--remotes"], path));
+    if (commits > 0) out.push({ branch, commits });
+  }
+  return out;
+}
+
 async function gitState(path: string): Promise<GitState> {
   const [branch, status, stash] = await Promise.all([
     git(["branch", "--show-current"], path).catch(() => ""),
@@ -138,9 +170,9 @@ async function gitState(path: string): Promise<GitState> {
   let unpushed: number | null = null;
   let hasUpstream = false;
   try {
-    await git(["rev-parse", "--abbrev-ref", "@{upstream}"], path);
-    hasUpstream = true;
+    // upstream が無ければ失敗する。有無だけを先に聞くと、repodir ごとに git が 1 つ増える
     unpushed = Number(await git(["rev-list", "--count", "@{upstream}..HEAD"], path));
+    hasUpstream = true;
   } catch {
     // upstream が無い = 一度も push されていないブランチ。commit があるかは別に見る
     hasUpstream = false;
@@ -156,6 +188,7 @@ async function gitState(path: string): Promise<GitState> {
     branch: branch || null,
     dirty: status.trim() !== "",
     unpushed,
+    unpushedBranches: await unpushedBranches(path, unpushed ? branch : null).catch(() => null),
     hasUpstream,
     stashes: stash.trim() === "" ? 0 : stash.trim().split("\n").length,
   };

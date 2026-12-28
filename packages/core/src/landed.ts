@@ -3,12 +3,12 @@
  *
  * squash merge の repo では、merge 済みのブランチの commit もどの remote ref にも届かず
  * 「未 push」に見える。forge に頼らず git だけで次の順に確かめる:
- *   1. 比べる remote ref (origin/HEAD と起点ブランチ) の先が HEAD そのもの
+ *   1. 比べる remote ref (origin/HEAD と起点ブランチ) の先が、調べる commit (HEAD か、指定したブランチの先) そのもの
  *   2. 比べる ref に対して、patch が欠けている commit が無い (git cherry)
  *   3. 未 push の commit が触った各ファイルについて、手元の中身 (blob) が、分岐点より後の比べる ref の
  *      履歴で同じパスに現れる (消したファイルは ref の先にも無い)。パスと分岐点で絞らないと、古い版への
  *      戻し・空のファイル・他のファイルの写しが「入っている」に見える
- * commit の件名は使わない (stacked branch では全部外れる)。消してよいかは決めない: 判断材料を出すだけ。
+ * commit の件名は使わない (stacked branch では全部外れる)。消してよいかは決めない (決めるのは gc.ts の blockers)。
  * 上流に入った後で上流が戻したものも「入っている」と答える (中身は上流の履歴から取り戻せる)。
  * 比べる ref との分岐点が 1 つに決まらない (develop から切ったブランチに main を merge した等) ときは、
  * 入っていないと答える (安全側。その repodir は gc に残る)。ファイルが分岐点と同じなら「入っている」と答える:
@@ -36,6 +36,8 @@ async function candidates(path: string, baseBranch?: string): Promise<string[]> 
 }
 
 export type LandedOptions = {
+  /** 調べるローカルブランチ (#370)。無ければ HEAD */
+  branch?: string;
   /** repodir を作った起点ブランチ (ccx.json の baseBranch) */
   baseBranch?: string;
   /**
@@ -50,10 +52,12 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
   const refs = await candidates(path, baseBranch);
   if (refs.length === 0) return { landed: false, how: "no remote branch to compare with", missing: [] };
 
-  const head = await git(["rev-parse", "HEAD"], path);
+  const name = opts.branch ?? "HEAD";
+  // 以降はすべて commit で指す。ブランチ名のままだと、同じ名前の tag やファイルと取り違えうる
+  const head = await git(["rev-parse", "--verify", opts.branch === undefined ? "HEAD" : `refs/heads/${opts.branch}`], path);
   for (const ref of refs) {
     // 比べる ref だけを見る。別の remote ブランチ (origin/wip 等) に push してあるのは、入ったのではない
-    if ((await git(["rev-parse", ref], path)) === head) return { landed: true, how: `${ref} is at HEAD` };
+    if ((await git(["rev-parse", ref], path)) === head) return { landed: true, how: `${ref} is at ${name}` };
   }
 
   // 分岐点は 1 つ: 比べる ref との merge-base のうち一番新しいもの (他がすべてその祖先)。古い分岐点で比べると、
@@ -65,7 +69,7 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
       () => true,
       () => false,
     );
-  const bases = (await Promise.all(refs.map((ref) => git(["merge-base", "HEAD", ref], path).catch(() => "")))).filter((b) => b);
+  const bases = (await Promise.all(refs.map((ref) => git(["merge-base", head, ref], path).catch(() => "")))).filter((b) => b);
   let base = "";
   for (const b of bases) if ((await Promise.all(bases.map((o) => isAncestor(o, b)))).every(Boolean)) base = b;
   if (!base) return { landed: false, how: "no single branch point with the compared refs", missing: [] };
@@ -86,8 +90,8 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
 
   for (const t of targets.filter((t) => t.cwd === path && t.base)) {
     // git cherry は merge commit を見ない。merge が独自の変更を持ちうるので、merge を含むなら使わない
-    if (await git(["rev-list", "--merges", "-1", `${t.base}..HEAD`], path)) continue;
-    const unique = lines(await git(["cherry", t.ref, "HEAD"], path)).filter((l) => l.startsWith("+"));
+    if (await git(["rev-list", "--merges", "-1", `${t.base}..${head}`], path)) continue;
+    const unique = lines(await git(["cherry", t.ref, head], path)).filter((l) => l.startsWith("+"));
     if (unique.length === 0) return { landed: true, how: `every commit's patch is in ${t.ref}` };
   }
 
@@ -97,13 +101,13 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
   const blobOf = new Map<string, string>();
   let best: { name: string; missing: string[] } | null = null;
   for (const t of targets.filter((t) => t.base)) {
-    const files = nul(await git(["diff", "-z", "--no-renames", "--name-only", t.base, "HEAD"], path));
+    const files = nul(await git(["diff", "-z", "--no-renames", "--name-only", t.base, head], path));
     if (files.length === 0) return { landed: true, how: `the files are the same as at the branch point on ${t.name}` };
     const missing: string[] = [];
     for (const f of files) {
       if (!blobOf.has(f)) {
-        const inHead = (await git(["ls-tree", "-z", "--name-only", "HEAD", "--", f], path)) !== "";
-        blobOf.set(f, inHead ? await git(["rev-parse", `HEAD:${f}`], path) : "");
+        const inHead = (await git(["ls-tree", "-z", "--name-only", head, "--", f], path)) !== "";
+        blobOf.set(f, inHead ? await git(["rev-parse", `${head}:${f}`], path) : "");
       }
       const blob = blobOf.get(f)!;
       if (!blob) {

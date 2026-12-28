@@ -236,6 +236,20 @@ describe("unpushedLanded (#220)", () => {
     expect(await unpushedLanded(e)).toEqual({ landed: true, how: "the files are the same as at the branch point on origin/main" });
   });
 
+  test("a branch other than the current one is checked by its own tip, even when a tag has its name (#370)", async () => {
+    const w = await clone("other-branch");
+    await git(["switch", "--quiet", "-c", "done"], w);
+    await commit(w, { "done.txt": "done\n" }, "done");
+    await git(["switch", "--quiet", "-c", "wip", "main"], w);
+    await commit(w, { "wip.txt": "wip\n" }, "wip");
+    await git(["switch", "--quiet", "main"], w);
+    await git(["tag", "wip", "main"], w);
+    await landOnMain({ "done.txt": "done\n" });
+    await git(["fetch", "--quiet"], w);
+    expect(await unpushedLanded(w, { branch: "done" })).toEqual({ landed: true, how: "every commit's patch is in origin/main" });
+    expect(await unpushedLanded(w, { branch: "wip" })).toEqual({ landed: false, how: "not in origin/main", missing: ["wip.txt"] });
+  });
+
   test("with nothing to compare with, it says so instead of guessing", async () => {
     const w = await clone("no-ref");
     await git(["switch", "--quiet", "-c", "feat"], w);

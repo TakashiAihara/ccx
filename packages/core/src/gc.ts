@@ -10,6 +10,10 @@
 
 import { rm } from "node:fs/promises";
 
+import type { Config } from "./config.ts";
+import { defaultBranch } from "./git.ts";
+import { unpushedLanded, type Landed } from "./landed.ts";
+import { mirrorPath } from "./mirror.ts";
 import type { RepodirInfo } from "./scan.ts";
 
 /** 削除してはいけない理由。空なら削除して安全。 */
@@ -24,9 +28,39 @@ export function blockers(info: RepodirInfo): string[] {
   if (info.git.dirty) out.push("the working tree is dirty");
   if (info.git.unpushed === null) out.push("cannot determine whether commits are pushed");
   else if (info.git.unpushed > 0) out.push(`${info.git.unpushed} unpushed commit(s)`);
+  if (info.git.unpushedBranches === null) out.push("cannot determine whether other local branches are pushed");
+  else {
+    // 中身が上流に入ったと確かめたものだけ除く。まだ確かめていない (landed が無い) ものは止める
+    const lost = info.git.unpushedBranches.filter((b) => !b.landed?.landed);
+    if (lost.length > 0) out.push(`unpushed commit(s) on local branch(es): ${lost.map((b) => `${b.branch} (${b.commits})`).join(", ")}`);
+  }
   if (info.git.stashes > 0) out.push(`${info.git.stashes} stash(es)`);
 
   return out;
+}
+
+/** 未 push の commit の中身が上流に入っているか (#220)。branch が無ければ HEAD。調べられなければ「入っていない」 */
+export async function checkLanded(cfg: Config, info: RepodirInfo, branch?: string): Promise<Landed> {
+  try {
+    const mirror = mirrorPath(cfg, info.spec);
+    const head = await defaultBranch(mirror).catch(() => "");
+    return await unpushedLanded(info.path, {
+      branch,
+      baseBranch: info.meta?.baseBranch,
+      mirror: head ? { path: mirror, branch: head } : undefined,
+    });
+  } catch (e) {
+    return { landed: false, how: `could not check: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`, missing: [] };
+  }
+}
+
+/**
+ * 他のブランチの未 push commit について、中身が上流に入っているかを info に書き込む (#370)。
+ * squash merge の repo では merge 済みのブランチがどれも未 push に見えるので、これを見ないと何も回収できない。
+ * 1 ブランチずつ: 履歴を歩く git を同時に走らせない
+ */
+export async function checkBranches(cfg: Config, info: RepodirInfo): Promise<void> {
+  for (const b of info.git.unpushedBranches ?? []) b.landed ??= await checkLanded(cfg, info, b.branch);
 }
 
 export const isSafeToRemove = (info: RepodirInfo) => blockers(info).length === 0;
@@ -103,6 +137,11 @@ export type PlanOptions = {
   minAgeMs?: number;
   /** goal (Issue / PR) の状態を gh に問い合わせる */
   checkGoal?: boolean;
+  /**
+   * 未 push の commit を持つ他のブランチについて、中身が上流に入っているかを確かめる (checkBranches)。
+   * 渡さなければ、そういうブランチのある repodir はすべて残る
+   */
+  checkBranches?: (info: RepodirInfo) => Promise<void>;
 };
 
 export type Plan = {
@@ -115,15 +154,21 @@ export async function plan(infos: RepodirInfo[], opts: PlanOptions = {}): Promis
   const keep: Candidate[] = [];
 
   for (const info of infos) {
-    const b = blockers(info);
+    let b = blockers(info);
 
     let f = finishedByMarker(info);
     if (!f.finished && opts.checkGoal) f = await finishedByGoal(info);
 
-    const c: Candidate = { info, blockers: b, finished: f.reason };
-
     const tooYoung =
       opts.minAgeMs !== undefined && Date.now() - info.created.getTime() < opts.minAgeMs;
+
+    // 履歴を歩くので、答えが結果を変えるとき (他に残す理由が無いとき) だけ見る
+    if (opts.checkBranches && b.length === 1 && info.git.unpushedBranches?.length && !tooYoung && (f.finished || !opts.finishedOnly)) {
+      await opts.checkBranches(info);
+      b = blockers(info);
+    }
+
+    const c: Candidate = { info, blockers: b, finished: f.reason };
 
     if (b.length > 0 || tooYoung || (opts.finishedOnly && !f.finished)) {
       if (tooYoung) c.blockers = [...b, "younger than the minimum age"];
