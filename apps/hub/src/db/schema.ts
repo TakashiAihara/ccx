@@ -268,6 +268,34 @@ export const ddl = [
       last_event_rowid INTEGER NOT NULL
     )
   `,
+  // session ごとの会話の抜き書き (digest.ts)。session_summary と同じく events から作り直せる写し。列を足さずに表を分けるのは、
+  // 動いている center の DB に ALTER が要らないように。agent は ccx.v1.AgentKind の数値で、鍵に入れておく: UUID を使う agent は
+  // Claude Code だけではないので、後から足すと表を作り直すことになる
+  sql`
+    CREATE TABLE IF NOT EXISTS session_digest (
+      machine TEXT NOT NULL,
+      os_user TEXT NOT NULL,
+      agent INTEGER NOT NULL,
+      session_id TEXT NOT NULL,
+      turns INTEGER NOT NULL,
+      first_prompt TEXT NOT NULL,
+      first_prompt_ms INTEGER,
+      first_prompt_seq INTEGER,
+      last_reply TEXT NOT NULL,
+      last_reply_ms INTEGER,
+      last_reply_seq INTEGER,
+      last_talked_ms INTEGER NOT NULL,
+      PRIMARY KEY (machine, os_user, agent, session_id)
+    )
+  `,
+  // session_digest が events のどこまでを写したか。session_summary_mark と分けるのは、session_digest を知らない版の center が
+  // 書いた行を見つけるため (その版は session_summary_mark を末尾まで進めてしまう)
+  sql`
+    CREATE TABLE IF NOT EXISTS session_digest_mark (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      last_event_rowid INTEGER NOT NULL
+    )
+  `,
   sql`CREATE INDEX IF NOT EXISTS relay_messages_pending_idx ON relay_messages (machine, os_user, claimed_at_ms, put_at_ms)`,
   sql`CREATE INDEX IF NOT EXISTS relay_messages_put_at_idx ON relay_messages (put_at_ms)`,
   sql`

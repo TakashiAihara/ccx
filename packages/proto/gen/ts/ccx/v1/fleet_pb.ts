@@ -14,17 +14,18 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ccx/v1/fleet.proto.
  */
 export const file_ccx_v1_fleet: GenFile = /*@__PURE__*/
-  fileDesc("ChJjY3gvdjEvZmxlZXQucHJvdG8SBmNjeC52MSI/CgpTZXNzaW9uS2V5Eg8KB21hY2hpbmUYASABKAkSDAoEdXNlchgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJIs4CCgdTZXNzaW9uEh8KA2tleRgBIAEoCzISLmNjeC52MS5TZXNzaW9uS2V5Ei4KCmZpcnN0X3NlZW4YAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgsKA2N3ZBgFIAEoCRIXCg90cmFuc2NyaXB0X3BhdGgYBiABKAkSEwoLZXZlbnRfY291bnQYByABKAQSEQoJbGFzdF9ob29rGAggASgJEiMKBXN0YXRlGAkgASgLMhQuY2N4LnYxLlNlc3Npb25TdGF0ZRIiCghsaXZlbmVzcxgKIAEoDjIQLmNjeC52MS5MaXZlbmVzcyKyAQoMU2Vzc2lvblN0YXRlEhAKCGFyY2hpdmVkGAEgASgIEg0KBWxhYmVsGAIgASgJEgwKBHRhc2sYAyABKAkSNAoIbWV0YWRhdGEYBCADKAsyIi5jY3gudjEuU2Vzc2lvblN0YXRlLk1ldGFkYXRhRW50cnkSDAoEcm9sZRgFIAEoCRovCg1NZXRhZGF0YUVudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEi+wEKC0V2ZW50UmVjb3JkEhAKCGV2ZW50X2lkGAEgASgJEg8KB21hY2hpbmUYAiABKAkSDAoEdXNlchgDIAEoCRILCgNzZXEYBCABKAQSLwoLcmVjZWl2ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg4KBnBhcnNlZBgGIAEoCBIiCghwcm9kdWNlchgLIAEoDjIQLmNjeC52MS5Qcm9kdWNlchISCgpzZXNzaW9uX2lkGAcgASgJEhcKD2hvb2tfZXZlbnRfbmFtZRgIIAEoCRILCgNjd2QYCSABKAkSDwoHcGF5bG9hZBgKIAEoDCJuChNMaXN0U2Vzc2lvbnNSZXF1ZXN0Eg8KB21hY2hpbmUYASABKAkSDAoEdXNlchgCIAEoCRITCgthY3RpdmVfb25seRgDIAEoCBINCgVsaW1pdBgEIAEoDRIUCgxzdG9wcGVkX29ubHkYBSABKAgiOQoUTGlzdFNlc3Npb25zUmVzcG9uc2USIQoIc2Vzc2lvbnMYASADKAsyDy5jY3gudjEuU2Vzc2lvbiLdAQoRTGlzdEV2ZW50c1JlcXVlc3QSDwoHbWFjaGluZRgBIAEoCRIMCgR1c2VyGAIgASgJEhIKCnNlc3Npb25faWQYAyABKAkSFwoPaG9va19ldmVudF9uYW1lGAQgASgJEikKBXNpbmNlGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIpCgV1bnRpbBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFbGltaXQYByABKA0SFwoPaW5jbHVkZV9wYXlsb2FkGAggASgIIjkKEkxpc3RFdmVudHNSZXNwb25zZRIjCgZldmVudHMYASADKAsyEy5jY3gudjEuRXZlbnRSZWNvcmQqUAoITGl2ZW5lc3MSGAoUTElWRU5FU1NfVU5TUEVDSUZJRUQQABIUChBMSVZFTkVTU19SVU5OSU5HEAESFAoQTElWRU5FU1NfU1RPUFBFRBACMp4BCgxGbGVldFNlcnZpY2USSQoMTGlzdFNlc3Npb25zEhsuY2N4LnYxLkxpc3RTZXNzaW9uc1JlcXVlc3QaHC5jY3gudjEuTGlzdFNlc3Npb25zUmVzcG9uc2USQwoKTGlzdEV2ZW50cxIZLmNjeC52MS5MaXN0RXZlbnRzUmVxdWVzdBoaLmNjeC52MS5MaXN0RXZlbnRzUmVzcG9uc2ViBnByb3RvMw", [file_ccx_v1_ingest, file_google_protobuf_timestamp]);
+  fileDesc("ChJjY3gvdjEvZmxlZXQucHJvdG8SBmNjeC52MSJhCgpTZXNzaW9uS2V5Eg8KB21hY2hpbmUYASABKAkSDAoEdXNlchgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEiAKBWFnZW50GAQgASgOMhEuY2N4LnYxLkFnZW50S2luZCL1AgoHU2Vzc2lvbhIfCgNrZXkYASABKAsyEi5jY3gudjEuU2Vzc2lvbktleRIuCgpmaXJzdF9zZWVuGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCglsYXN0X3NlZW4YAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBILCgNjd2QYBSABKAkSFwoPdHJhbnNjcmlwdF9wYXRoGAYgASgJEhMKC2V2ZW50X2NvdW50GAcgASgEEhEKCWxhc3RfaG9vaxgIIAEoCRIjCgVzdGF0ZRgJIAEoCzIULmNjeC52MS5TZXNzaW9uU3RhdGUSIgoIbGl2ZW5lc3MYCiABKA4yEC5jY3gudjEuTGl2ZW5lc3MSJQoGZGlnZXN0GAsgASgLMhUuY2N4LnYxLlNlc3Npb25EaWdlc3QieQoNU2Vzc2lvbkRpZ2VzdBIUCgxmaXJzdF9wcm9tcHQYASABKAkSEgoKbGFzdF9yZXBseRgCIAEoCRINCgV0dXJucxgDIAEoDRIvCgtsYXN0X3RhbGtlZBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAisgEKDFNlc3Npb25TdGF0ZRIQCghhcmNoaXZlZBgBIAEoCBINCgVsYWJlbBgCIAEoCRIMCgR0YXNrGAMgASgJEjQKCG1ldGFkYXRhGAQgAygLMiIuY2N4LnYxLlNlc3Npb25TdGF0ZS5NZXRhZGF0YUVudHJ5EgwKBHJvbGUYBSABKAkaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIvsBCgtFdmVudFJlY29yZBIQCghldmVudF9pZBgBIAEoCRIPCgdtYWNoaW5lGAIgASgJEgwKBHVzZXIYAyABKAkSCwoDc2VxGAQgASgEEi8KC3JlY2VpdmVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZwYXJzZWQYBiABKAgSIgoIcHJvZHVjZXIYCyABKA4yEC5jY3gudjEuUHJvZHVjZXISEgoKc2Vzc2lvbl9pZBgHIAEoCRIXCg9ob29rX2V2ZW50X25hbWUYCCABKAkSCwoDY3dkGAkgASgJEg8KB3BheWxvYWQYCiABKAwibgoTTGlzdFNlc3Npb25zUmVxdWVzdBIPCgdtYWNoaW5lGAEgASgJEgwKBHVzZXIYAiABKAkSEwoLYWN0aXZlX29ubHkYAyABKAgSDQoFbGltaXQYBCABKA0SFAoMc3RvcHBlZF9vbmx5GAUgASgIIjkKFExpc3RTZXNzaW9uc1Jlc3BvbnNlEiEKCHNlc3Npb25zGAEgAygLMg8uY2N4LnYxLlNlc3Npb24i3QEKEUxpc3RFdmVudHNSZXF1ZXN0Eg8KB21hY2hpbmUYASABKAkSDAoEdXNlchgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEhcKD2hvb2tfZXZlbnRfbmFtZRgEIAEoCRIpCgVzaW5jZRgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKQoFdW50aWwYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg0KBWxpbWl0GAcgASgNEhcKD2luY2x1ZGVfcGF5bG9hZBgIIAEoCCI5ChJMaXN0RXZlbnRzUmVzcG9uc2USIwoGZXZlbnRzGAEgAygLMhMuY2N4LnYxLkV2ZW50UmVjb3JkKlkKCUFnZW50S2luZBIaChZBR0VOVF9LSU5EX1VOU1BFQ0lGSUVEEAASGgoWQUdFTlRfS0lORF9DTEFVREVfQ09ERRABEhQKEEFHRU5UX0tJTkRfREVWSU4QAipQCghMaXZlbmVzcxIYChRMSVZFTkVTU19VTlNQRUNJRklFRBAAEhQKEExJVkVORVNTX1JVTk5JTkcQARIUChBMSVZFTkVTU19TVE9QUEVEEAIyngEKDEZsZWV0U2VydmljZRJJCgxMaXN0U2Vzc2lvbnMSGy5jY3gudjEuTGlzdFNlc3Npb25zUmVxdWVzdBocLmNjeC52MS5MaXN0U2Vzc2lvbnNSZXNwb25zZRJDCgpMaXN0RXZlbnRzEhkuY2N4LnYxLkxpc3RFdmVudHNSZXF1ZXN0GhouY2N4LnYxLkxpc3RFdmVudHNSZXNwb25zZWIGcHJvdG8z", [file_ccx_v1_ingest, file_google_protobuf_timestamp]);
 
 /**
- * 鍵は (user, machine, session_id) の 3 つ。
+ * 鍵は (user, machine, agent, session_id) の 4 つ。
  *
  * machine だけでは足りないのは、1 台に複数ユーザが居るとき、それぞれが自分の ccx-agent
  * を自分の権限で動かすため (#92)。2 ユーザは 2 本の別々の流れであって、混ぜると
  * 後から分けられない。
  *
- * session_id は Claude Code のもので、ccx が採番したものではない。機械を跨いで
- * 衝突しない保証は無いので、単独では鍵にしない。
+ * session_id は agent のもので、ccx が採番したものではない。機械を跨いで
+ * 衝突しない保証は無いので、単独では鍵にしない。UUID を使う agent は Claude Code の
+ * 他にもあり、id の形だけではどの agent のものか決まらないので、種類も鍵に入れる。
  *
  * @generated from message ccx.v1.SessionKey
  */
@@ -43,6 +44,14 @@ export type SessionKey = Message<"ccx.v1.SessionKey"> & {
    * @generated from field: string session_id = 3;
    */
   sessionId: string;
+
+  /**
+   * ListSessions は必ず埋める。UNSPECIFIED で届いた鍵は、この欄より前の送り手が置いた
+   * Claude Code のものとして読む。
+   *
+   * @generated from field: ccx.v1.AgentKind agent = 4;
+   */
+  agent: AgentKind;
 };
 
 /**
@@ -130,6 +139,13 @@ export type Session = Message<"ccx.v1.Session"> & {
    * @generated from field: ccx.v1.Liveness liveness = 10;
    */
   liveness: Liveness;
+
+  /**
+   * 何を頼まれ、最後に何と答えたか。会話の event が 1 件も届いていなければ未設定。
+   *
+   * @generated from field: ccx.v1.SessionDigest digest = 11;
+   */
+  digest?: SessionDigest | undefined;
 };
 
 /**
@@ -138,6 +154,50 @@ export type Session = Message<"ccx.v1.Session"> & {
  */
 export const SessionSchema: GenMessage<Session> = /*@__PURE__*/
   messageDesc(file_ccx_v1_fleet, 1);
+
+/**
+ * session の会話の抜き書き。hook の payload (UserPromptSubmit の prompt、Stop の
+ * last_assistant_message) をそのまま写したもので、要約や推定はしない。heartbeat の往復は
+ * 会話ではないので、どの値にも入れない。本文は頭の 300 文字までで、切ったときは末尾が「…」。
+ *
+ * @generated from message ccx.v1.SessionDigest
+ */
+export type SessionDigest = Message<"ccx.v1.SessionDigest"> & {
+  /**
+   * 最初に頼んだこと。届いていなければ空。
+   *
+   * @generated from field: string first_prompt = 1;
+   */
+  firstPrompt: string;
+
+  /**
+   * 最後の返答。届いていなければ空。
+   *
+   * @generated from field: string last_reply = 2;
+   */
+  lastReply: string;
+
+  /**
+   * 頼んだ回数。
+   *
+   * @generated from field: uint32 turns = 3;
+   */
+  turns: number;
+
+  /**
+   * 最後に頼んだか答えた時刻 (ccx-agent の時計)。Session.last_seen と違い heartbeat では動かない。
+   *
+   * @generated from field: google.protobuf.Timestamp last_talked = 4;
+   */
+  lastTalked?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ccx.v1.SessionDigest.
+ * Use `create(SessionDigestSchema)` to create a new message.
+ */
+export const SessionDigestSchema: GenMessage<SessionDigest> = /*@__PURE__*/
+  messageDesc(file_ccx_v1_fleet, 2);
 
 /**
  * 宣言された状態。名前と意味は docs/design/session-state.md。
@@ -180,7 +240,7 @@ export type SessionState = Message<"ccx.v1.SessionState"> & {
  * Use `create(SessionStateSchema)` to create a new message.
  */
 export const SessionStateSchema: GenMessage<SessionState> = /*@__PURE__*/
-  messageDesc(file_ccx_v1_fleet, 2);
+  messageDesc(file_ccx_v1_fleet, 3);
 
 /**
  * 1 件の event。origin と seq は ccx-agent が付けた値、それ以外の派生値は center が
@@ -265,7 +325,7 @@ export type EventRecord = Message<"ccx.v1.EventRecord"> & {
  * Use `create(EventRecordSchema)` to create a new message.
  */
 export const EventRecordSchema: GenMessage<EventRecord> = /*@__PURE__*/
-  messageDesc(file_ccx_v1_fleet, 3);
+  messageDesc(file_ccx_v1_fleet, 4);
 
 /**
  * @generated from message ccx.v1.ListSessionsRequest
@@ -310,7 +370,7 @@ export type ListSessionsRequest = Message<"ccx.v1.ListSessionsRequest"> & {
  * Use `create(ListSessionsRequestSchema)` to create a new message.
  */
 export const ListSessionsRequestSchema: GenMessage<ListSessionsRequest> = /*@__PURE__*/
-  messageDesc(file_ccx_v1_fleet, 4);
+  messageDesc(file_ccx_v1_fleet, 5);
 
 /**
  * @generated from message ccx.v1.ListSessionsResponse
@@ -329,7 +389,7 @@ export type ListSessionsResponse = Message<"ccx.v1.ListSessionsResponse"> & {
  * Use `create(ListSessionsResponseSchema)` to create a new message.
  */
 export const ListSessionsResponseSchema: GenMessage<ListSessionsResponse> = /*@__PURE__*/
-  messageDesc(file_ccx_v1_fleet, 5);
+  messageDesc(file_ccx_v1_fleet, 6);
 
 /**
  * @generated from message ccx.v1.ListEventsRequest
@@ -389,7 +449,7 @@ export type ListEventsRequest = Message<"ccx.v1.ListEventsRequest"> & {
  * Use `create(ListEventsRequestSchema)` to create a new message.
  */
 export const ListEventsRequestSchema: GenMessage<ListEventsRequest> = /*@__PURE__*/
-  messageDesc(file_ccx_v1_fleet, 6);
+  messageDesc(file_ccx_v1_fleet, 7);
 
 /**
  * @generated from message ccx.v1.ListEventsResponse
@@ -408,7 +468,35 @@ export type ListEventsResponse = Message<"ccx.v1.ListEventsResponse"> & {
  * Use `create(ListEventsResponseSchema)` to create a new message.
  */
 export const ListEventsResponseSchema: GenMessage<ListEventsResponse> = /*@__PURE__*/
-  messageDesc(file_ccx_v1_fleet, 7);
+  messageDesc(file_ccx_v1_fleet, 8);
+
+/**
+ * どの agent の session か。
+ *
+ * @generated from enum ccx.v1.AgentKind
+ */
+export enum AgentKind {
+  /**
+   * @generated from enum value: AGENT_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: AGENT_KIND_CLAUDE_CODE = 1;
+   */
+  CLAUDE_CODE = 1,
+
+  /**
+   * @generated from enum value: AGENT_KIND_DEVIN = 2;
+   */
+  DEVIN = 2,
+}
+
+/**
+ * Describes the enum ccx.v1.AgentKind.
+ */
+export const AgentKindSchema: GenEnum<AgentKind> = /*@__PURE__*/
+  enumDesc(file_ccx_v1_fleet, 0);
 
 /**
  * 動いているか。読むのは (machine, user) の最新の一覧だけで、hook の event からは推定しない。
@@ -442,7 +530,7 @@ export enum Liveness {
  * Describes the enum ccx.v1.Liveness.
  */
 export const LivenessSchema: GenEnum<Liveness> = /*@__PURE__*/
-  enumDesc(file_ccx_v1_fleet, 0);
+  enumDesc(file_ccx_v1_fleet, 1);
 
 /**
  * 集めたものを読み返す口。ingest.proto が「運ぶ形」を定めるのに対し、こちらは

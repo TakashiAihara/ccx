@@ -19,6 +19,10 @@ export type Derived = {
   hookEventName: string;
   cwd: string;
   transcriptPath: string;
+  /** UserPromptSubmit の本文。events の列にはせず、session_digest (digest.ts) だけが使う */
+  prompt: string;
+  /** Stop の最後の返答。同じく session_digest 用 */
+  lastAssistantMessage: string;
 };
 
 const EMPTY: Derived = {
@@ -27,6 +31,8 @@ const EMPTY: Derived = {
   hookEventName: "",
   cwd: "",
   transcriptPath: "",
+  prompt: "",
+  lastAssistantMessage: "",
 };
 
 /**
@@ -69,5 +75,7 @@ export function derive(payload: Uint8Array): Derived {
     hookEventName: str(o, "hook_event_name"),
     cwd: str(o, "cwd"),
     transcriptPath: str(o, "transcript_path"),
+    prompt: str(o, "prompt"),
+    lastAssistantMessage: str(o, "last_assistant_message"),
   };
 }

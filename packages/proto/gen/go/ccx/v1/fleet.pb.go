@@ -22,6 +22,56 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// どの agent の session か。
+type AgentKind int32
+
+const (
+	AgentKind_AGENT_KIND_UNSPECIFIED AgentKind = 0
+	AgentKind_AGENT_KIND_CLAUDE_CODE AgentKind = 1
+	AgentKind_AGENT_KIND_DEVIN       AgentKind = 2
+)
+
+// Enum value maps for AgentKind.
+var (
+	AgentKind_name = map[int32]string{
+		0: "AGENT_KIND_UNSPECIFIED",
+		1: "AGENT_KIND_CLAUDE_CODE",
+		2: "AGENT_KIND_DEVIN",
+	}
+	AgentKind_value = map[string]int32{
+		"AGENT_KIND_UNSPECIFIED": 0,
+		"AGENT_KIND_CLAUDE_CODE": 1,
+		"AGENT_KIND_DEVIN":       2,
+	}
+)
+
+func (x AgentKind) Enum() *AgentKind {
+	p := new(AgentKind)
+	*p = x
+	return p
+}
+
+func (x AgentKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AgentKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_ccx_v1_fleet_proto_enumTypes[0].Descriptor()
+}
+
+func (AgentKind) Type() protoreflect.EnumType {
+	return &file_ccx_v1_fleet_proto_enumTypes[0]
+}
+
+func (x AgentKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AgentKind.Descriptor instead.
+func (AgentKind) EnumDescriptor() ([]byte, []int) {
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{0}
+}
+
 // 動いているか。読むのは (machine, user) の最新の一覧だけで、hook の event からは推定しない。
 type Liveness int32
 
@@ -59,11 +109,11 @@ func (x Liveness) String() string {
 }
 
 func (Liveness) Descriptor() protoreflect.EnumDescriptor {
-	return file_ccx_v1_fleet_proto_enumTypes[0].Descriptor()
+	return file_ccx_v1_fleet_proto_enumTypes[1].Descriptor()
 }
 
 func (Liveness) Type() protoreflect.EnumType {
-	return &file_ccx_v1_fleet_proto_enumTypes[0]
+	return &file_ccx_v1_fleet_proto_enumTypes[1]
 }
 
 func (x Liveness) Number() protoreflect.EnumNumber {
@@ -72,22 +122,26 @@ func (x Liveness) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Liveness.Descriptor instead.
 func (Liveness) EnumDescriptor() ([]byte, []int) {
-	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{0}
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{1}
 }
 
-// 鍵は (user, machine, session_id) の 3 つ。
+// 鍵は (user, machine, agent, session_id) の 4 つ。
 //
 // machine だけでは足りないのは、1 台に複数ユーザが居るとき、それぞれが自分の ccx-agent
 // を自分の権限で動かすため (#92)。2 ユーザは 2 本の別々の流れであって、混ぜると
 // 後から分けられない。
 //
-// session_id は Claude Code のもので、ccx が採番したものではない。機械を跨いで
-// 衝突しない保証は無いので、単独では鍵にしない。
+// session_id は agent のもので、ccx が採番したものではない。機械を跨いで
+// 衝突しない保証は無いので、単独では鍵にしない。UUID を使う agent は Claude Code の
+// 他にもあり、id の形だけではどの agent のものか決まらないので、種類も鍵に入れる。
 type SessionKey struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Machine       string                 `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
-	User          string                 `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
-	SessionId     string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Machine   string                 `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
+	User      string                 `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
+	SessionId string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	// ListSessions は必ず埋める。UNSPECIFIED で届いた鍵は、この欄より前の送り手が置いた
+	// Claude Code のものとして読む。
+	Agent         AgentKind `protobuf:"varint,4,opt,name=agent,proto3,enum=ccx.v1.AgentKind" json:"agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -143,6 +197,13 @@ func (x *SessionKey) GetSessionId() string {
 	return ""
 }
 
+func (x *SessionKey) GetAgent() AgentKind {
+	if x != nil {
+		return x.Agent
+	}
+	return AgentKind_AGENT_KIND_UNSPECIFIED
+}
+
 // event から導出した session の姿。どの値も「観測したもの」であって、集計や推定は
 // 入っていない。
 type Session struct {
@@ -172,7 +233,9 @@ type Session struct {
 	State *SessionState `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`
 	// そのマシンの ccx-agent が送った、動いている session の一覧 (ingest.proto の PRODUCER_CCX_AGENT_RUNNING) から
 	// 読んだ状態。
-	Liveness      Liveness `protobuf:"varint,10,opt,name=liveness,proto3,enum=ccx.v1.Liveness" json:"liveness,omitempty"`
+	Liveness Liveness `protobuf:"varint,10,opt,name=liveness,proto3,enum=ccx.v1.Liveness" json:"liveness,omitempty"`
+	// 何を頼まれ、最後に何と答えたか。会話の event が 1 件も届いていなければ未設定。
+	Digest        *SessionDigest `protobuf:"bytes,11,opt,name=digest,proto3" json:"digest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -277,6 +340,88 @@ func (x *Session) GetLiveness() Liveness {
 	return Liveness_LIVENESS_UNSPECIFIED
 }
 
+func (x *Session) GetDigest() *SessionDigest {
+	if x != nil {
+		return x.Digest
+	}
+	return nil
+}
+
+// session の会話の抜き書き。hook の payload (UserPromptSubmit の prompt、Stop の
+// last_assistant_message) をそのまま写したもので、要約や推定はしない。heartbeat の往復は
+// 会話ではないので、どの値にも入れない。本文は頭の 300 文字までで、切ったときは末尾が「…」。
+type SessionDigest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 最初に頼んだこと。届いていなければ空。
+	FirstPrompt string `protobuf:"bytes,1,opt,name=first_prompt,json=firstPrompt,proto3" json:"first_prompt,omitempty"`
+	// 最後の返答。届いていなければ空。
+	LastReply string `protobuf:"bytes,2,opt,name=last_reply,json=lastReply,proto3" json:"last_reply,omitempty"`
+	// 頼んだ回数。
+	Turns uint32 `protobuf:"varint,3,opt,name=turns,proto3" json:"turns,omitempty"`
+	// 最後に頼んだか答えた時刻 (ccx-agent の時計)。Session.last_seen と違い heartbeat では動かない。
+	LastTalked    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=last_talked,json=lastTalked,proto3" json:"last_talked,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionDigest) Reset() {
+	*x = SessionDigest{}
+	mi := &file_ccx_v1_fleet_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionDigest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionDigest) ProtoMessage() {}
+
+func (x *SessionDigest) ProtoReflect() protoreflect.Message {
+	mi := &file_ccx_v1_fleet_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionDigest.ProtoReflect.Descriptor instead.
+func (*SessionDigest) Descriptor() ([]byte, []int) {
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SessionDigest) GetFirstPrompt() string {
+	if x != nil {
+		return x.FirstPrompt
+	}
+	return ""
+}
+
+func (x *SessionDigest) GetLastReply() string {
+	if x != nil {
+		return x.LastReply
+	}
+	return ""
+}
+
+func (x *SessionDigest) GetTurns() uint32 {
+	if x != nil {
+		return x.Turns
+	}
+	return 0
+}
+
+func (x *SessionDigest) GetLastTalked() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastTalked
+	}
+	return nil
+}
+
 // 宣言された状態。名前と意味は docs/design/session-state.md。
 type SessionState struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -293,7 +438,7 @@ type SessionState struct {
 
 func (x *SessionState) Reset() {
 	*x = SessionState{}
-	mi := &file_ccx_v1_fleet_proto_msgTypes[2]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -305,7 +450,7 @@ func (x *SessionState) String() string {
 func (*SessionState) ProtoMessage() {}
 
 func (x *SessionState) ProtoReflect() protoreflect.Message {
-	mi := &file_ccx_v1_fleet_proto_msgTypes[2]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -318,7 +463,7 @@ func (x *SessionState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionState.ProtoReflect.Descriptor instead.
 func (*SessionState) Descriptor() ([]byte, []int) {
-	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{2}
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SessionState) GetArchived() bool {
@@ -388,7 +533,7 @@ type EventRecord struct {
 
 func (x *EventRecord) Reset() {
 	*x = EventRecord{}
-	mi := &file_ccx_v1_fleet_proto_msgTypes[3]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -400,7 +545,7 @@ func (x *EventRecord) String() string {
 func (*EventRecord) ProtoMessage() {}
 
 func (x *EventRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ccx_v1_fleet_proto_msgTypes[3]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -413,7 +558,7 @@ func (x *EventRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventRecord.ProtoReflect.Descriptor instead.
 func (*EventRecord) Descriptor() ([]byte, []int) {
-	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{3}
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *EventRecord) GetEventId() string {
@@ -510,7 +655,7 @@ type ListSessionsRequest struct {
 
 func (x *ListSessionsRequest) Reset() {
 	*x = ListSessionsRequest{}
-	mi := &file_ccx_v1_fleet_proto_msgTypes[4]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -522,7 +667,7 @@ func (x *ListSessionsRequest) String() string {
 func (*ListSessionsRequest) ProtoMessage() {}
 
 func (x *ListSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ccx_v1_fleet_proto_msgTypes[4]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -535,7 +680,7 @@ func (x *ListSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionsRequest.ProtoReflect.Descriptor instead.
 func (*ListSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{4}
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ListSessionsRequest) GetMachine() string {
@@ -583,7 +728,7 @@ type ListSessionsResponse struct {
 
 func (x *ListSessionsResponse) Reset() {
 	*x = ListSessionsResponse{}
-	mi := &file_ccx_v1_fleet_proto_msgTypes[5]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -595,7 +740,7 @@ func (x *ListSessionsResponse) String() string {
 func (*ListSessionsResponse) ProtoMessage() {}
 
 func (x *ListSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ccx_v1_fleet_proto_msgTypes[5]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -608,7 +753,7 @@ func (x *ListSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionsResponse.ProtoReflect.Descriptor instead.
 func (*ListSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{5}
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ListSessionsResponse) GetSessions() []*Session {
@@ -638,7 +783,7 @@ type ListEventsRequest struct {
 
 func (x *ListEventsRequest) Reset() {
 	*x = ListEventsRequest{}
-	mi := &file_ccx_v1_fleet_proto_msgTypes[6]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -650,7 +795,7 @@ func (x *ListEventsRequest) String() string {
 func (*ListEventsRequest) ProtoMessage() {}
 
 func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ccx_v1_fleet_proto_msgTypes[6]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -663,7 +808,7 @@ func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListEventsRequest) Descriptor() ([]byte, []int) {
-	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{6}
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ListEventsRequest) GetMachine() string {
@@ -732,7 +877,7 @@ type ListEventsResponse struct {
 
 func (x *ListEventsResponse) Reset() {
 	*x = ListEventsResponse{}
-	mi := &file_ccx_v1_fleet_proto_msgTypes[7]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -744,7 +889,7 @@ func (x *ListEventsResponse) String() string {
 func (*ListEventsResponse) ProtoMessage() {}
 
 func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ccx_v1_fleet_proto_msgTypes[7]
+	mi := &file_ccx_v1_fleet_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -757,7 +902,7 @@ func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListEventsResponse) Descriptor() ([]byte, []int) {
-	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{7}
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListEventsResponse) GetEvents() []*EventRecord {
@@ -771,13 +916,14 @@ var File_ccx_v1_fleet_proto protoreflect.FileDescriptor
 
 const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\n" +
-	"\x12ccx/v1/fleet.proto\x12\x06ccx.v1\x1a\x13ccx/v1/ingest.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"Y\n" +
+	"\x12ccx/v1/fleet.proto\x12\x06ccx.v1\x1a\x13ccx/v1/ingest.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x82\x01\n" +
 	"\n" +
 	"SessionKey\x12\x18\n" +
 	"\amachine\x18\x01 \x01(\tR\amachine\x12\x12\n" +
 	"\x04user\x18\x02 \x01(\tR\x04user\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x03 \x01(\tR\tsessionId\"\xad\x03\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\x12'\n" +
+	"\x05agent\x18\x04 \x01(\x0e2\x11.ccx.v1.AgentKindR\x05agent\"\xdc\x03\n" +
 	"\aSession\x12$\n" +
 	"\x03key\x18\x01 \x01(\v2\x12.ccx.v1.SessionKeyR\x03key\x129\n" +
 	"\n" +
@@ -791,7 +937,15 @@ const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\tlast_hook\x18\b \x01(\tR\blastHook\x12*\n" +
 	"\x05state\x18\t \x01(\v2\x14.ccx.v1.SessionStateR\x05state\x12,\n" +
 	"\bliveness\x18\n" +
-	" \x01(\x0e2\x10.ccx.v1.LivenessR\bliveness\"\xe5\x01\n" +
+	" \x01(\x0e2\x10.ccx.v1.LivenessR\bliveness\x12-\n" +
+	"\x06digest\x18\v \x01(\v2\x15.ccx.v1.SessionDigestR\x06digest\"\xa4\x01\n" +
+	"\rSessionDigest\x12!\n" +
+	"\ffirst_prompt\x18\x01 \x01(\tR\vfirstPrompt\x12\x1d\n" +
+	"\n" +
+	"last_reply\x18\x02 \x01(\tR\tlastReply\x12\x14\n" +
+	"\x05turns\x18\x03 \x01(\rR\x05turns\x12;\n" +
+	"\vlast_talked\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"lastTalked\"\xe5\x01\n" +
 	"\fSessionState\x12\x1a\n" +
 	"\barchived\x18\x01 \x01(\bR\barchived\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
@@ -836,7 +990,11 @@ const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\x05limit\x18\a \x01(\rR\x05limit\x12'\n" +
 	"\x0finclude_payload\x18\b \x01(\bR\x0eincludePayload\"A\n" +
 	"\x12ListEventsResponse\x12+\n" +
-	"\x06events\x18\x01 \x03(\v2\x13.ccx.v1.EventRecordR\x06events*P\n" +
+	"\x06events\x18\x01 \x03(\v2\x13.ccx.v1.EventRecordR\x06events*Y\n" +
+	"\tAgentKind\x12\x1a\n" +
+	"\x16AGENT_KIND_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16AGENT_KIND_CLAUDE_CODE\x10\x01\x12\x14\n" +
+	"\x10AGENT_KIND_DEVIN\x10\x02*P\n" +
 	"\bLiveness\x12\x18\n" +
 	"\x14LIVENESS_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10LIVENESS_RUNNING\x10\x01\x12\x14\n" +
@@ -861,45 +1019,50 @@ func file_ccx_v1_fleet_proto_rawDescGZIP() []byte {
 	return file_ccx_v1_fleet_proto_rawDescData
 }
 
-var file_ccx_v1_fleet_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_ccx_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_ccx_v1_fleet_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_ccx_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_ccx_v1_fleet_proto_goTypes = []any{
-	(Liveness)(0),                 // 0: ccx.v1.Liveness
-	(*SessionKey)(nil),            // 1: ccx.v1.SessionKey
-	(*Session)(nil),               // 2: ccx.v1.Session
-	(*SessionState)(nil),          // 3: ccx.v1.SessionState
-	(*EventRecord)(nil),           // 4: ccx.v1.EventRecord
-	(*ListSessionsRequest)(nil),   // 5: ccx.v1.ListSessionsRequest
-	(*ListSessionsResponse)(nil),  // 6: ccx.v1.ListSessionsResponse
-	(*ListEventsRequest)(nil),     // 7: ccx.v1.ListEventsRequest
-	(*ListEventsResponse)(nil),    // 8: ccx.v1.ListEventsResponse
-	nil,                           // 9: ccx.v1.SessionState.MetadataEntry
-	(*timestamppb.Timestamp)(nil), // 10: google.protobuf.Timestamp
-	(Producer)(0),                 // 11: ccx.v1.Producer
+	(AgentKind)(0),                // 0: ccx.v1.AgentKind
+	(Liveness)(0),                 // 1: ccx.v1.Liveness
+	(*SessionKey)(nil),            // 2: ccx.v1.SessionKey
+	(*Session)(nil),               // 3: ccx.v1.Session
+	(*SessionDigest)(nil),         // 4: ccx.v1.SessionDigest
+	(*SessionState)(nil),          // 5: ccx.v1.SessionState
+	(*EventRecord)(nil),           // 6: ccx.v1.EventRecord
+	(*ListSessionsRequest)(nil),   // 7: ccx.v1.ListSessionsRequest
+	(*ListSessionsResponse)(nil),  // 8: ccx.v1.ListSessionsResponse
+	(*ListEventsRequest)(nil),     // 9: ccx.v1.ListEventsRequest
+	(*ListEventsResponse)(nil),    // 10: ccx.v1.ListEventsResponse
+	nil,                           // 11: ccx.v1.SessionState.MetadataEntry
+	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
+	(Producer)(0),                 // 13: ccx.v1.Producer
 }
 var file_ccx_v1_fleet_proto_depIdxs = []int32{
-	1,  // 0: ccx.v1.Session.key:type_name -> ccx.v1.SessionKey
-	10, // 1: ccx.v1.Session.first_seen:type_name -> google.protobuf.Timestamp
-	10, // 2: ccx.v1.Session.last_seen:type_name -> google.protobuf.Timestamp
-	10, // 3: ccx.v1.Session.ended_at:type_name -> google.protobuf.Timestamp
-	3,  // 4: ccx.v1.Session.state:type_name -> ccx.v1.SessionState
-	0,  // 5: ccx.v1.Session.liveness:type_name -> ccx.v1.Liveness
-	9,  // 6: ccx.v1.SessionState.metadata:type_name -> ccx.v1.SessionState.MetadataEntry
-	10, // 7: ccx.v1.EventRecord.received_at:type_name -> google.protobuf.Timestamp
-	11, // 8: ccx.v1.EventRecord.producer:type_name -> ccx.v1.Producer
-	2,  // 9: ccx.v1.ListSessionsResponse.sessions:type_name -> ccx.v1.Session
-	10, // 10: ccx.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
-	10, // 11: ccx.v1.ListEventsRequest.until:type_name -> google.protobuf.Timestamp
-	4,  // 12: ccx.v1.ListEventsResponse.events:type_name -> ccx.v1.EventRecord
-	5,  // 13: ccx.v1.FleetService.ListSessions:input_type -> ccx.v1.ListSessionsRequest
-	7,  // 14: ccx.v1.FleetService.ListEvents:input_type -> ccx.v1.ListEventsRequest
-	6,  // 15: ccx.v1.FleetService.ListSessions:output_type -> ccx.v1.ListSessionsResponse
-	8,  // 16: ccx.v1.FleetService.ListEvents:output_type -> ccx.v1.ListEventsResponse
-	15, // [15:17] is the sub-list for method output_type
-	13, // [13:15] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	0,  // 0: ccx.v1.SessionKey.agent:type_name -> ccx.v1.AgentKind
+	2,  // 1: ccx.v1.Session.key:type_name -> ccx.v1.SessionKey
+	12, // 2: ccx.v1.Session.first_seen:type_name -> google.protobuf.Timestamp
+	12, // 3: ccx.v1.Session.last_seen:type_name -> google.protobuf.Timestamp
+	12, // 4: ccx.v1.Session.ended_at:type_name -> google.protobuf.Timestamp
+	5,  // 5: ccx.v1.Session.state:type_name -> ccx.v1.SessionState
+	1,  // 6: ccx.v1.Session.liveness:type_name -> ccx.v1.Liveness
+	4,  // 7: ccx.v1.Session.digest:type_name -> ccx.v1.SessionDigest
+	12, // 8: ccx.v1.SessionDigest.last_talked:type_name -> google.protobuf.Timestamp
+	11, // 9: ccx.v1.SessionState.metadata:type_name -> ccx.v1.SessionState.MetadataEntry
+	12, // 10: ccx.v1.EventRecord.received_at:type_name -> google.protobuf.Timestamp
+	13, // 11: ccx.v1.EventRecord.producer:type_name -> ccx.v1.Producer
+	3,  // 12: ccx.v1.ListSessionsResponse.sessions:type_name -> ccx.v1.Session
+	12, // 13: ccx.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
+	12, // 14: ccx.v1.ListEventsRequest.until:type_name -> google.protobuf.Timestamp
+	6,  // 15: ccx.v1.ListEventsResponse.events:type_name -> ccx.v1.EventRecord
+	7,  // 16: ccx.v1.FleetService.ListSessions:input_type -> ccx.v1.ListSessionsRequest
+	9,  // 17: ccx.v1.FleetService.ListEvents:input_type -> ccx.v1.ListEventsRequest
+	8,  // 18: ccx.v1.FleetService.ListSessions:output_type -> ccx.v1.ListSessionsResponse
+	10, // 19: ccx.v1.FleetService.ListEvents:output_type -> ccx.v1.ListEventsResponse
+	18, // [18:20] is the sub-list for method output_type
+	16, // [16:18] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_ccx_v1_fleet_proto_init() }
@@ -913,8 +1076,8 @@ func file_ccx_v1_fleet_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ccx_v1_fleet_proto_rawDesc), len(file_ccx_v1_fleet_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   9,
+			NumEnums:      2,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -5,6 +5,7 @@ import { and, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
 import type { Db } from "./db/open.ts";
 import { agentEndpoints, resumeRequests } from "./db/schema.ts";
 import { RUNNING_FRESH_MS } from "./store.ts";
+import { AgentKind } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 import { ResumeOutcome, ResumeService, type ResumeRequest } from "@ccx/proto/ccx/v1/resume_pb.ts";
 
 /**
@@ -75,7 +76,7 @@ function toRequest(r: Row, nowMs: number): ResumeRequest {
   return {
     $typeName: "ccx.v1.ResumeRequest",
     id: r.id,
-    key: { $typeName: "ccx.v1.SessionKey", machine: r.machine, user: r.user, sessionId: r.sessionId },
+    key: { $typeName: "ccx.v1.SessionKey", machine: r.machine, user: r.user, sessionId: r.sessionId, agent: AgentKind.CLAUDE_CODE },
     force: r.force,
     requestedAt: timestampFromMs(r.requestedAtMs),
     claimedAt: r.claimedAtMs === null ? undefined : timestampFromMs(r.claimedAtMs),
@@ -156,6 +157,10 @@ export function resumeImpl(db: Db, now: () => number, agentToken?: string): Serv
     requestResume(req) {
       const key = req.key;
       if (!key?.machine || !key.user) throw invalid("key.machine and key.user are required");
+      // 開けるのは Claude Code の session だけ。種類の欄より前の送り手は UNSPECIFIED で送ってくる
+      if (key.agent !== AgentKind.UNSPECIFIED && key.agent !== AgentKind.CLAUDE_CODE) {
+        throw invalid(`only a Claude Code session can be opened, not ${AgentKind[key.agent] ?? key.agent}`);
+      }
       // Claude Code の id は小文字。大文字で置かれた依頼を別の session として持たない
       const sessionId = key.sessionId.toLowerCase();
       if (!SESSION_ID.test(sessionId)) {
