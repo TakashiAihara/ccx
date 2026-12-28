@@ -43,12 +43,18 @@ class El {
 }
 
 const REQUEST = { id: "r1", key: { machine: "m1", user: "u", sessionId: "1" }, requestedAt: "2026-12-28T00:00:00Z" };
+let requests: unknown[];
 type Req = { query: string; limit: number; pageToken: string };
 type Answer = { sessions?: unknown[]; nextPageToken?: string; totalSize?: number };
 
 let ids: Record<string, El>;
+/** RequestMark を断る center */
+let refuse: boolean;
 let asked: Req[];
 let answer: (r: Req) => Answer | Promise<Answer>;
+/** MarkService の一覧の答えと、置かれた依頼 */
+let marks: Record<string, unknown>[];
+let placed: Record<string, unknown>[];
 let timers: { f: () => void; ms: number }[];
 
 const session = (id: string, over: object = {}) => ({ key: { machine: "m1", user: "u", sessionId: id, agent: "AGENT_KIND_CLAUDE_CODE" }, liveness: "LIVENESS_STOPPED", state: { label: `L${id}` }, ...over });
@@ -71,8 +77,12 @@ function tick(ms: number) {
 
 beforeEach(() => {
   ids = {};
+  refuse = false;
   asked = [];
   timers = [];
+  marks = [];
+  placed = [];
+  requests = [REQUEST];
   answer = center(3);
 });
 afterEach(() => {
@@ -83,7 +93,15 @@ async function open() {
   const document = { getElementById: (id: string) => (ids[id] ??= new El()), createElement: () => new El(), addEventListener() {}, visibilityState: "visible" };
   const localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   const fetch = async (path: string, init: { body: string }) => {
-    if (!path.endsWith("/ListSessions")) return new Response(JSON.stringify({ requests: [REQUEST] }));
+    if (path.endsWith("/ListMarkRequests")) return new Response(JSON.stringify({ requests: marks }));
+    if (path.endsWith("/RequestMark")) {
+      const b = JSON.parse(init.body) as Record<string, unknown>;
+      placed.push(b);
+      if (refuse) return new Response("no", { status: 500 });
+      marks = [{ id: `k${placed.length}`, requestedAt: new Date().toISOString(), ...b }, ...marks];
+      return new Response(JSON.stringify({ request: marks[0] }));
+    }
+    if (!path.endsWith("/ListSessions")) return new Response(JSON.stringify({ requests }));
     const r = JSON.parse(init.body) as Req;
     asked.push(r);
     return new Response(JSON.stringify(await answer(r)));
@@ -201,5 +219,75 @@ test("a session on a machine that stopped reporting is listed, with Open off and
   await open();
   const open_ = ids.rows!.children.map((r) => r.children[0]!.children);
   expect(open_.map(([btn]) => btn!.disabled)).toEqual([false, true]);
-  expect(open_[1]![1]!.textContent).toContain("m1 has not reported");
+  expect(open_[1]![2]!.textContent).toContain("m1 has not reported");
+});
+
+/** 一覧の行の Open、Done、その下の文 */
+const actions = (i: number) => ids.rows!.children[i]!.children[0]!.children;
+/** 「Recent requests」の行の文と Undo */
+const recent = (i: number) => ids.recent!.children[i]!.children[0]!.children;
+const finished = (over: object) => ({ ...marks[0], finishedAt: new Date().toISOString(), outcome: "MARK_OUTCOME_DONE", ...over });
+
+test("Done asks for the mark, says it waits, and reads the list again once it is set", async () => {
+  answer = () => ({ sessions: [session("5"), session("6", { liveness: undefined })], totalSize: 2 });
+  await open();
+  // the machine of "6" is away: its mark waits on the center, so Done is on
+  expect(actions(1)[1]!.disabled).toBe(false);
+  actions(1)[1]!.fire("click");
+  await settle();
+  expect(placed).toEqual([{ key: { machine: "m1", user: "u", sessionId: "6", agent: "AGENT_KIND_CLAUDE_CODE" }, mark: "SESSION_MARK_ARCHIVED", off: false }]);
+  expect([actions(1)[1]!.disabled, actions(1)[2]!.textContent]).toEqual([true, "done: waiting for the ccx-agent on m1"]);
+  expect(actions(0)[1]!.disabled).toBe(false);
+
+  const before = asked.length;
+  marks = [finished({})];
+  answer = () => ({ sessions: [session("5")], totalSize: 1 });
+  tick(2000);
+  await settle();
+  expect([asked.length, shown()]).toEqual([before + 1, 1]);
+  // the row is gone, and what was done is still there with its label and a way back
+  expect(recent(0).map((e) => [e.textContent, e.hidden])).toEqual([["marked done", false], ["Undo", false]]);
+  expect(ids.recent!.children[0]!.children[1]!.textContent).toBe("L6");
+});
+
+test("Undo asks for the mark off, and only the newest mark of a session has one", async () => {
+  marks = [{ id: "a", key: { machine: "m1", user: "u", sessionId: "6" }, mark: "SESSION_MARK_ARCHIVED", requestedAt: "2026-12-28T01:00:00Z" }];
+  marks = [finished({})];
+  await open();
+  recent(0)[1]!.fire("click");
+  await settle();
+  expect(placed).toMatchObject([{ key: { sessionId: "6" }, off: true }]);
+  expect([recent(0), recent(1)].map((r) => [r[0]!.textContent, r[1]!.hidden])).toEqual([
+    ["undoing done: waiting for the ccx-agent on m1", true],
+    ["marked done", true],
+  ]);
+  // the session is still marked, so the page has to offer the way back again
+  marks[0] = finished({ outcome: "MARK_OUTCOME_FAILED", detail: "disk full" });
+  tick(2000);
+  await settle();
+  expect(recent(0).map((e) => [e.textContent, e.hidden])).toEqual([["not undone: disk full", false], ["Undo", false]]);
+});
+
+test("a mark that failed, or that the center refused, says why and can be asked for again", async () => {
+  answer = () => ({ sessions: [session("5")], totalSize: 1 });
+  await open();
+  refuse = true;
+  actions(0)[1]!.fire("click");
+  await settle();
+  expect([actions(0)[1]!.disabled, actions(0)[2]!.textContent]).toEqual([false, "error: 500 no"]);
+  refuse = false;
+  actions(0)[1]!.fire("click");
+  await settle();
+  marks = [finished({ outcome: "MARK_OUTCOME_FAILED", detail: "it is running" })];
+  tick(2000);
+  await settle();
+  expect([actions(0)[1]!.disabled, actions(0)[2]!.textContent]).toEqual([false, "not marked done: it is running"]);
+  expect(recent(0)[1]!.hidden).toBe(true);
+});
+
+test("a mark that has waited for long does not keep the page asking every 2 s", async () => {
+  marks = [{ id: "a", key: { machine: "m1", user: "u", sessionId: "6" }, mark: "SESSION_MARK_ARCHIVED", requestedAt: new Date(Date.now() - 120_000).toISOString() }];
+  requests = [];
+  await open();
+  expect(timers.map((t) => t.ms)).toEqual([30000]);
 });

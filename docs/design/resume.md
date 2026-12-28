@@ -161,6 +161,11 @@ reach the center too (it is inferred that Devin runs the hooks in Claude Code's 
 list counts only Claude Code processes and `ccx session resume` opens only Claude Code, so a Devin row
 says ccx cannot tell whether it is running, and has Open turned off.
 
+Done on a row marks the session as archived on its machine (`session-state.md`, "Marking a session on
+another machine"), and the row leaves the list once that machine has done so and told the center. It works
+on a machine that stopped reporting and on a Devin session too: the request waits on the center. A mark that
+went through, or still waits, is in "Recent requests" with an Undo button.
+
 The list comes a page of 100 at a time, newest first, and "Show more" adds one; the page says how many
 of the total it shows. The search is the center's (`ListSessions.query`), over every session and not
 only the rows on the page: a session matches when it holds every word, in its label, task, asked, last
@@ -170,8 +175,9 @@ the top while someone pages is not given twice further down. The declared state 
 limit all run in SQL (#270).
 
 A row's phase comes from the newest request for its session. Above the list, "Recent requests" shows the last 50 requests
-(`ListResumeRequests`), so a session that opened and left the list keeps its result there. The page
-rereads the requests every 2 s while one is unfinished and every 30 s otherwise, and only while the
+to open a session or to mark one (`ListResumeRequests`, `ListMarkRequests`), so a session that opened and left the list keeps its result there. The page
+rereads the requests every 2 s while one is unfinished (a mark only in its first minute, since it can wait
+for days) and every 30 s otherwise, and only while the
 tab is visible; it rereads at once when the tab becomes visible again. It does not give up on a
 request: the center ends each one, untaken within ten minutes or within the run's own limit once
 taken. A failed reread shows its error, and the next one still runs. Each read runs one at a time,

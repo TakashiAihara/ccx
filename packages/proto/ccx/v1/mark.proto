@@ -1,0 +1,111 @@
+syntax = "proto3";
+
+package ccx.v1;
+
+import "ccx/v1/fleet.proto";
+import "google/protobuf/timestamp.proto";
+
+// session の印 (`ccx session mark`) を別のマシンから付け外しする口 (docs/design/session-state.md)。
+//
+// 印の真実源は session のあるマシンのファイルで、center が持つのは写し。だから center は印を自分では書き換えず、
+// 依頼を預かる。そのマシンの ccx-agent が取りに来て `ccx session mark` を走らせ、結果を返す。形は resume.proto と
+// 同じだが、依頼に期限は無い: マシンが止まっているあいだも残り、戻ってきたときに付く。
+service MarkService {
+  // 依頼を置く。同じ session の同じ印に、取られる前の依頼があれば、新しく作らずにそれを今の依頼に置き換える
+  // (id はそのまま、off と requested_at が変わる)。同じ内容の依頼が実行中なら、それを返す。
+  rpc RequestMark(RequestMarkRequest) returns (RequestMarkResponse);
+
+  // 依頼の一覧。終わっていないものが先で、その中は requested_at の新しい順。
+  rpc ListMarkRequests(ListMarkRequestsRequest) returns (ListMarkRequestsResponse);
+
+  // ccx-agent が自分宛て (machine, user) の最古の依頼を 1 件取る。無ければ request は未設定。同じ session の同じ印の
+  // 依頼が実行中のあいだは、次のものを渡さない (付け外しの順を保つ)。取ったまま 180 秒結果が返らない依頼は、
+  // 再び取れる。取るたびに新しい claim_token が振られる。
+  rpc ClaimMark(ClaimMarkRequest) returns (ClaimMarkResponse);
+
+  // 取った依頼の結果を返す。claim_token が最後に取ったときのものと違う、取っていない、終わった依頼には
+  // FAILED_PRECONDITION。
+  rpc FinishMark(FinishMarkRequest) returns (FinishMarkResponse);
+}
+
+// 別のマシンから付けられる印。
+enum SessionMark {
+  SESSION_MARK_UNSPECIFIED = 0;
+  // `ccx session mark archived`。
+  SESSION_MARK_ARCHIVED = 1;
+}
+
+enum MarkOutcome {
+  MARK_OUTCOME_UNSPECIFIED = 0;
+  // `ccx session mark` が exit 0 で終わった。
+  MARK_OUTCOME_DONE = 1;
+  // 付け外しできなかった。理由は detail。
+  MARK_OUTCOME_FAILED = 2;
+}
+
+message MarkRequest {
+  // center が振る id (UUIDv7)。
+  string id = 1;
+  SessionKey key = 2;
+  SessionMark mark = 3;
+  // 外す (`ccx session mark --off`)。
+  bool off = 4;
+
+  // 付ける依頼は、この時刻より後に使われた session には付かない (そのマシンの ccx が断る)。
+  google.protobuf.Timestamp requested_at = 5;
+  // ccx-agent が最後に取った時刻。未設定なら誰も取っていない。
+  google.protobuf.Timestamp claimed_at = 6;
+  // 結果が返った時刻。未設定なら終わっていない。
+  google.protobuf.Timestamp finished_at = 7;
+  MarkOutcome outcome = 8;
+  // `ccx session mark` の出力。
+  string detail = 9;
+  // 最後に取った ccx-agent に渡した印。FinishMark で返してもらい、取り直された後の古い結果を断る。
+  string claim_token = 10;
+}
+
+message RequestMarkRequest {
+  SessionKey key = 1;
+  SessionMark mark = 2;
+  bool off = 3;
+}
+
+message RequestMarkResponse {
+  MarkRequest request = 1;
+}
+
+message ListMarkRequestsRequest {
+  // 空なら絞らない。すべて AND。
+  string machine = 1;
+  string user = 2;
+  string session_id = 3;
+  // 既定 100、上限 1000。
+  uint32 limit = 4;
+}
+
+message ListMarkRequestsResponse {
+  repeated MarkRequest requests = 1;
+}
+
+message ClaimMarkRequest {
+  // ccx-agent 自身の環境から埋まる (ingest.proto の Origin と同じ)。
+  string machine = 1;
+  string user = 2;
+}
+
+message ClaimMarkResponse {
+  MarkRequest request = 1;
+}
+
+message FinishMarkRequest {
+  string id = 1;
+  MarkOutcome outcome = 2;
+  // 長ければ center が UTF-8 で末尾の 4096 バイト以下を、文字の境界で切って持つ。
+  string detail = 3;
+  // ClaimMark で受け取った claim_token。
+  string claim_token = 4;
+}
+
+message FinishMarkResponse {
+  MarkRequest request = 1;
+}

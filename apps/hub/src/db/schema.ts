@@ -152,6 +152,28 @@ export const resumeRequests = sqliteTable(
   ],
 );
 
+/** 別のマシンの session に印を付ける依頼 (mark.ts)。列の意味は resume_requests と同じで、期限が無い */
+export const markRequests = sqliteTable(
+  "mark_requests",
+  {
+    id: text("id").primaryKey(),
+    machine: text("machine").notNull(),
+    user: text("os_user").notNull(),
+    sessionId: text("session_id").notNull(),
+    // ccx.v1.SessionMark の数値
+    mark: integer("mark").notNull(),
+    off: integer("off", { mode: "boolean" }).notNull(),
+    requestedAtMs: integer("requested_at_ms").notNull(),
+    claimedAtMs: integer("claimed_at_ms"),
+    finishedAtMs: integer("finished_at_ms"),
+    // ccx.v1.MarkOutcome の数値
+    outcome: integer("outcome").notNull().default(0),
+    detail: text("detail").notNull().default(""),
+    claimToken: text("claim_token").notNull().default(""),
+  },
+  (t) => [index("mark_requests_pending_idx").on(t.machine, t.user, t.finishedAtMs, t.requestedAtMs)],
+);
+
 /**
  * スキーマの DDL。drizzle-kit の migration ファイルを使わないのは、どれも CREATE ... IF NOT EXISTS で
  * center が起動時に自分で用意できる範囲だから。既存の表に列を足す変更が要るようになったらそのとき入れる
@@ -221,6 +243,23 @@ export const ddl = [
   `,
   sql`CREATE INDEX IF NOT EXISTS resume_requests_pending_idx ON resume_requests (machine, os_user, finished_at_ms, requested_at_ms)`,
   sql`CREATE INDEX IF NOT EXISTS resume_requests_requested_at_idx ON resume_requests (requested_at_ms)`,
+  sql`
+    CREATE TABLE IF NOT EXISTS mark_requests (
+      id TEXT PRIMARY KEY,
+      machine TEXT NOT NULL,
+      os_user TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      mark INTEGER NOT NULL,
+      off INTEGER NOT NULL,
+      requested_at_ms INTEGER NOT NULL,
+      claimed_at_ms INTEGER,
+      finished_at_ms INTEGER,
+      outcome INTEGER NOT NULL DEFAULT 0,
+      detail TEXT NOT NULL DEFAULT '',
+      claim_token TEXT NOT NULL DEFAULT ''
+    )
+  `,
+  sql`CREATE INDEX IF NOT EXISTS mark_requests_pending_idx ON mark_requests (machine, os_user, finished_at_ms, requested_at_ms)`,
   sql`
     CREATE TABLE IF NOT EXISTS relay_messages (
       id TEXT PRIMARY KEY,

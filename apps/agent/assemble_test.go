@@ -131,7 +131,7 @@ func TestAssembleWithoutOriginDropsWhatRidesOnCollect(t *testing.T) {
 	}
 
 	names, _ := runAssemble(t, withHub(assembleConfig(t, "box", "")))
-	for _, gone := range []string{"collect", "livetranscript", "resume", "message-relay"} {
+	for _, gone := range []string{"collect", "livetranscript", "resume", "mark", "message-relay"} {
 		if has(names, gone) {
 			t.Errorf("no user: concerns %v: %s is built without an origin", names, gone)
 		}
@@ -141,7 +141,7 @@ func TestAssembleWithoutOriginDropsWhatRidesOnCollect(t *testing.T) {
 	}
 
 	names, _ = runAssemble(t, withHub(assembleConfig(t, "box", "alice")))
-	for _, want := range []string{"livetranscript", "resume", "message-relay"} {
+	for _, want := range []string{"livetranscript", "resume", "mark", "message-relay"} {
 		if !has(names, want) {
 			t.Errorf("both names: concerns %v: want %s, or the check above sees nothing", names, want)
 		}

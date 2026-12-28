@@ -162,6 +162,8 @@ missing (`null`) is "the center / the store has not heard", not "no mark".
 | Verb | Does |
 |---|---|
 | `ccx session mark archived [id...] [--off]` | set or clear the flag; report the whole state to the center if one is configured. With several ids, one that fails is said on stderr, the rest are written, and the exit is 1; the center gets one report for the batch |
+| `ccx session mark archived <id...> -m <machine> [-u <user>] [--off]` | ask that machine's ccx-agent to do it, through the center (below). Full ids only |
+| `ccx session mark <flag> [id...] --if-unused-since <time>` | the same as without it, but refuse a session that is running here or whose transcript changed after that time. What ccx-agent passes for a request from elsewhere |
 | `ccx session pin [id...] [--off]` | set or clear `pinned` (the same as `mark pinned`); report as above |
 | `ccx session label <text> [id...]` | set the label; an empty string clears it; report as above |
 | `ccx session task <ref> [id...]` | set the task reference; an empty string clears it; report as above |
@@ -199,6 +201,35 @@ transcript without writing `state.json` (exit 1), `pull` treats it as holding a 
 `session ls` shows its row with `state: null`, and `--archived` skips it (exit 1); each with a note
 on stderr. Prefix resolution still counts it as a candidate, so an ambiguous prefix stays
 ambiguous, while `mark` / `status` on that session itself fail with the read error.
+
+## Marking a session on another machine
+
+Going through sessions that were closed and forgotten (`/ui`, `resume.md`) means saying "this one is
+over" about sessions on several machines. The marks are files on the machine the session ran on, and
+the center holds a copy, so the center does not write the mark itself. It keeps a request, that
+machine's ccx-agent takes it and runs `ccx session mark`, and the report that command always sends
+brings the center's copy up to date (`ccx.v1.MarkService`, `packages/proto/ccx/v1/mark.proto`). The
+shape is the resume request's (`resume.md`): the agent asks every 5 s or when the center wakes it, a
+claim carries a token, and a result under an older token is refused. Only `archived` can be asked for.
+
+What differs from a resume request:
+
+- It does not expire. A session opened days after someone asked is a surprise; a mark set days later
+  is what they asked for. A machine that was off takes all that waited when it is back.
+- It is about the session as it was when the request was made. If someone has used the session since,
+  "over" no longer holds, so the agent passes the time of the request (`--if-unused-since`) and ccx
+  refuses when the session is running there or its transcript changed after it. The two times come
+  from two clocks (the center's and the machine's), so a request made within their difference of the
+  session's last write can be refused; asking again later works. No transcript there (pruned, or a
+  Devin session) is not a reason to refuse. Taking the mark back (`--off`) has no such check.
+- There is one waiting request per session. Asking again, or for the opposite, replaces it and moves
+  its time to now. While an agent is running one, an opposite request waits behind it, so the last
+  word is the one that stays.
+
+A claimed request whose result does not come back within 180 s is offered again; marking twice does
+no harm. An agent from before this service never asks, so requests for its machine wait until it is
+updated. Anyone holding the center's token can ask for a mark on any machine, as they can ask for a
+session to be opened.
 
 ## Role
 

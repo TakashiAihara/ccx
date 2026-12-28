@@ -12,6 +12,7 @@ import {
   hasLocalTranscript,
   localTranscripts,
   holdsDeclared,
+  findLocalTranscript,
   markedSessionIds,
   NoLocalSession,
   readDeclared,
@@ -29,13 +30,18 @@ import {
 } from "@ccx/core";
 
 import { createClient } from "@connectrpc/connect";
+import { toJson } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 
 import { IngestService, Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 
-import { centerTransport, type Hub } from "./fleet.ts";
+import { MarkRequestSchema, MarkService } from "@ccx/proto/ccx/v1/mark_pb.ts";
+
+import { centerTransport, NoCenterConfigured, unreachable, type Hub } from "./fleet.ts";
+import { markRemote, tellMark } from "./mark-remote.ts";
+import { isRemote } from "./resume.ts";
 
 import { table } from "./format.ts";
 
@@ -261,6 +267,57 @@ export async function writeEach(
   if (cfg) await reportStates(cfg.hub, cfg.machine, written.map(({ id, s }) => ({ sessionId: id, state: s })));
 }
 
+/**
+ * The session was closed when someone elsewhere asked for the mark at `since`; refuse when it has been
+ * used after that. A session with no transcript here (pruned, or Devin's) says nothing against it.
+ */
+async function refuseIfUsedSince(id: string, home: string, since: number): Promise<void> {
+  if ((await runningSessionIds(home)).has(id)) throw new Error(`${id} is running on this machine, so it is not marked`);
+  const path = await findLocalTranscript(id, home);
+  if (path && (await stat(path)).mtimeMs > since) {
+    throw new Error(`${id} was used after ${new Date(since).toISOString()}, so it is not marked`);
+  }
+}
+
+function parseTime(v: string): number {
+  const ms = Date.parse(v);
+  if (Number.isNaN(ms)) throw new Error(`not a time: ${v}`);
+  return ms;
+}
+
+/** `ccx session mark --machine`: leave the request on the center for that machine's ccx-agent */
+async function markElsewhere(
+  ids: string[],
+  o: { machine?: string; user?: string; off?: boolean; json?: boolean },
+  cfg: Awaited<ReturnType<typeof loadConfig>>,
+): Promise<void> {
+  const hub = cfg.hub;
+  if (!hub) throw new NoCenterConfigured();
+  const me = localOrigin(cfg.machine);
+  if (ids.length === 0) throw new Error("give the full session id to mark on another machine");
+  // Checked before anything is asked for: a prefix can only be resolved from this machine's sessions
+  for (const id of ids) if (!isSessionId(id)) throw new Error(`${id} is not a full session id; another machine's session is named only by its full id`);
+  const center = createClient(MarkService, centerTransport(hub));
+  const results = await Promise.allSettled(
+    ids.map((id) =>
+      markRemote({ center, key: { machine: o.machine ?? me.machine, user: o.user ?? me.user, sessionId: id.toLowerCase() }, off: Boolean(o.off) }),
+    ),
+  );
+  const answered = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  if (o.json) {
+    const out = answered.map((r) => toJson(MarkRequestSchema, r));
+    console.log(JSON.stringify(ids.length === 1 ? (out[0] ?? null) : out, null, 2));
+  }
+  for (const r of answered) {
+    const { line, failed } = tellMark(r);
+    if (failed) process.exitCode = 1;
+    if (failed) console.error(line);
+    else if (!o.json) console.log(line);
+  }
+  const lost = results.find((r) => r.status === "rejected");
+  if (lost) throw unreachable(hub.url, lost.reason);
+}
+
 const show = (id: string, lifecycle: Lifecycle, s: DeclaredState) =>
   table([
     ["session", id],
@@ -285,13 +342,27 @@ export function registerSessionState(session: Command): void {
     .argument("<flag>", FLAGS.join(" | "))
     .argument("[session-id...]", MANY_IDS)
     .option("--off", "clear the flag instead of setting it")
+    .option("-m, --machine <name>", "have that machine's ccx-agent set it there, through the center; it waits there while the machine is away (archived only, full ids)")
+    .option("-u, --user <name>", "have that user's ccx-agent set it, through the center (with -m, or alone on this machine)")
+    .option("--if-unused-since <time>", "set it only if the session is not running here and its transcript has not changed since (what ccx-agent passes for a request from elsewhere)", parseTime)
     .option("--json", "print the resulting state as JSON (an array when several ids are given)")
     .action(async (flag: string, ids: string[], o) => {
       if (!isFlag(flag)) throw new Error(`unknown flag ${flag}; one of ${FLAGS.join(", ")}`);
+      if (o.machine || o.user) {
+        const cfg = await loadConfig();
+        if (isRemote({ machine: o.machine, user: o.user }, localOrigin(cfg.machine))) {
+          if (flag !== "archived") throw new Error(`only archived can be set on another machine, not ${flag}`);
+          if (o.ifUnusedSince !== undefined) throw new Error("--if-unused-since is for this machine's sessions; a request to another machine already carries its time");
+          return markElsewhere(ids, o, cfg);
+        }
+      }
       await writeEach(
         ids,
         Boolean(o.json),
-        (id, home) => writeDeclared(id, { [flag]: !o.off }, home),
+        async (id, home) => {
+          if (o.ifUnusedSince !== undefined) await refuseIfUsedSince(id, home, o.ifUnusedSince);
+          return writeDeclared(id, { [flag]: !o.off }, home);
+        },
         (id) => `${flag} ${o.off ? "off" : "on"}  ${id}`,
       );
     });
