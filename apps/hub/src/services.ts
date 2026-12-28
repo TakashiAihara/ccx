@@ -5,7 +5,7 @@ import type { Db } from "./db/open.ts";
 import { IngestService } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 import { FleetService, Liveness } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 import { agentKindOf } from "./digest.ts";
-import { ingest, listEvents, listSessions, UnreadableRunningList, type IncomingEvent, type SessionRow } from "./store.ts";
+import { countSessions, ingest, listEvents, listSessions, UnreadableRunningList, type IncomingEvent, type ListSessionsFilter, type SessionCursor, type SessionRow } from "./store.ts";
 
 /** fleet.proto の既定と上限。0 は「指定なし」なので既定に落ちる。 */
 const DEFAULT_LIMIT = 100;
@@ -14,6 +14,27 @@ const MAX_LIMIT = 1000;
 function clampLimit(v: number): number {
   if (!v) return DEFAULT_LIMIT;
   return Math.min(v, MAX_LIMIT);
+}
+
+/** ListSessions の query の長さの上限。語の数だけ条件が増えるので、SQL が大きくなりすぎないように */
+const MAX_QUERY = 200;
+
+/** 読み手にとっては不透明な文字列。中身は一覧の最後の行の位置 */
+function pageToken(s: SessionCursor): string {
+  return Buffer.from(JSON.stringify([s.lastSeenMs, s.machine, s.user, s.sessionId])).toString("base64url");
+}
+
+function readPageToken(token: string): SessionCursor {
+  try {
+    const v = JSON.parse(Buffer.from(token, "base64url").toString()) as unknown;
+    if (Array.isArray(v) && v.length === 4 && Number.isInteger(v[0]) && v.slice(1).every((x) => typeof x === "string")) {
+      const [lastSeenMs, machine, user, sessionId] = v as [number, string, string, string];
+      return { lastSeenMs, machine, user, sessionId };
+    }
+  } catch {
+    // 下のエラーに落とす
+  }
+  throw new ConnectError("page_token is not one this center returned", Code.InvalidArgument);
 }
 
 /** unknown は proto では「動いているとも止まっているとも言えない」の値 */
@@ -67,16 +88,26 @@ export function ingestImpl(db: Db, now: () => number = Date.now): ServiceImpl<ty
 export function fleetImpl(db: Db, now: () => number = Date.now): ServiceImpl<typeof FleetService> {
   return {
     listSessions(req) {
-      const rows = listSessions(db, {
+      if (req.query.length > MAX_QUERY) throw new ConnectError(`query is at most ${MAX_QUERY} characters`, Code.InvalidArgument);
+      const limit = clampLimit(req.limit);
+      const filter: ListSessionsFilter = {
         machine: req.machine || undefined,
         user: req.user || undefined,
         activeOnly: req.activeOnly,
-        limit: clampLimit(req.limit),
+        limit,
         nowMs: now(),
         stoppedOnly: req.stoppedOnly,
-      });
+        includeUnknown: req.includeUnknown,
+        query: req.query,
+        after: req.pageToken ? readPageToken(req.pageToken) : undefined,
+      };
+      // 1 件多く読んで、続きがあるかを見る
+      const read = listSessions(db, { ...filter, limit: limit + 1 });
+      const rows = read.slice(0, limit);
 
       return {
+        nextPageToken: read.length > limit ? pageToken(rows[limit - 1]!) : "",
+        totalSize: countSessions(db, filter),
         sessions: rows.map((s) => ({
           $typeName: "ccx.v1.Session" as const,
           key: {

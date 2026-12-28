@@ -1,11 +1,14 @@
 import { and, desc, eq, gte, lt, sql, type SQL } from "drizzle-orm";
 
+import { AgentKind } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 
+import { isAtEnd, moveToEnd } from "./db/mark.ts";
 import type { Db } from "./db/open.ts";
 import { agentEndpoints, agentRunning, events } from "./db/schema.ts";
 import { derive } from "./derive.ts";
-import { digest, isDigestAtTail, markDigested, readDigests, type SessionDigest } from "./digest.ts";
+import { digest, type SessionDigest } from "./digest.ts";
+import { putState, type SessionState } from "./state.ts";
 
 export type IncomingEvent = {
   eventId: string;
@@ -50,18 +53,6 @@ export type SessionRow = {
   /** 何を頼まれ、最後に何と答えたか (digest.ts)。会話の event が 1 件も無ければ null */
   digest: SessionDigest | null;
 };
-
-export type SessionState = {
-  archived: boolean;
-  label: string;
-  task: string;
-  role: string;
-  /** 利用者の key/value。center は意味を持たずに運ぶ (#165)。core の META_KEY に合わない key と string でない値は落とす */
-  metadata: Record<string, string>;
-};
-
-/** (machine, user) の、まだ新しい「動いている session の一覧」 (#261) */
-type RunningList = Set<string>;
 
 /**
  * 読めない「動いている一覧」をバッチごと断る時に投げる。読めない一覧を「何も動いて
@@ -133,8 +124,7 @@ export function ingest(db: Db, batch: IncomingEvent[], nowMs = Date.now()): numb
     let accepted = 0;
     // 目印が events の末尾に居るときだけ、この ingest の後で末尾まで進める。末尾に居ないなら、目印の後に他の版の center が
     // 書いた行があるので、進めるとその行を数えないまま越えてしまう。進めずに置けば次の起動で作り直す (#340)
-    const caughtUp = tx.all<{ ok: number }>(sql`SELECT (SELECT last_event_rowid FROM session_summary_mark WHERE id = 1) = (SELECT coalesce(max(rowid), 0) FROM events) AS ok`)[0]?.ok === 1;
-    const digestCaughtUp = isDigestAtTail(tx);
+    const caughtUp = (["session_summary_mark", "session_digest_mark", "session_state_mark"] as const).filter((m) => isAtEnd(tx, m));
     for (let i = 0; i < rows.length; i += CHUNK) {
       const inserted = tx
         .insert(events)
@@ -148,13 +138,14 @@ export function ingest(db: Db, batch: IncomingEvent[], nowMs = Date.now()): numb
       const fresh = new Set(inserted.map((x) => x.id));
       for (const r of rows.slice(i, i + CHUNK)) {
         if (!fresh.delete(r.eventId)) continue;
-        if (r.producer !== Producer.CLAUDE_CODE_HOOK || r.sessionId === "") continue;
+        if (r.sessionId === "") continue;
+        if (r.producer === Producer.CCX_SESSION_STATE) putState(tx, r);
+        if (r.producer !== Producer.CLAUDE_CODE_HOOK) continue;
         summarize(tx, r);
         digest(tx, r);
       }
     }
-    if (rows.length > 0 && caughtUp) markSummarized(tx);
-    if (rows.length > 0 && digestCaughtUp) markDigested(tx);
+    if (rows.length > 0) for (const m of caughtUp) moveToEnd(tx, m);
     // 同じ (machine, user) が同じバッチに 2 つあれば、後のものが残る
     for (const l of lists) {
       const ids = JSON.stringify(parseSessionIds(l));
@@ -257,15 +248,16 @@ export type ListSessionsFilter = {
   nowMs?: number;
   /** stopped で archived でないものだけを返す */
   stoppedOnly?: boolean;
+  /** stoppedOnly のとき、動いているか分からない (unknown) ものも返す */
+  includeUnknown?: boolean;
+  /** 空白で区切った語を全部含むものだけを返す (SEARCHED) */
+  query?: string;
+  /** この session より後ろだけを返す。直前の応答の最後の行 */
+  after?: SessionCursor;
 };
 
-/** session_summary が events の末尾 (最大の rowid) まで数えたと記録する (#340)。rowid の最大は索引 1 回で引ける */
-export function markSummarized(tx: Pick<Db, "run">): void {
-  tx.run(sql`
-    INSERT INTO session_summary_mark (id, last_event_rowid) VALUES (1, (SELECT coalesce(max(rowid), 0) FROM events))
-    ON CONFLICT (id) DO UPDATE SET last_event_rowid = excluded.last_event_rowid
-  `);
-}
+/** 一覧の並び (last_seen の新しい順、同じ時刻は鍵の順) の中の位置 */
+export type SessionCursor = { lastSeenMs: number; machine: string; user: string; sessionId: string };
 
 /**
  * 新しく入った hook の event 1 件を session_summary に足す (#307)。届く順は時刻順と限らない (spool の再送) ので、
@@ -290,32 +282,63 @@ function summarize(tx: Pick<Db, "run">, r: { machine: string; user: string; sess
   `);
 }
 
+/** query の語を探す所。語は空白を含まないので、改行でつなげば 2 つの値にまたがって当たらない */
+const SEARCHED = sql`lower(
+  coalesce(st.label, '') || char(10) || coalesce(st.task, '') || char(10) || coalesce(d.first_prompt, '') || char(10) || coalesce(d.last_reply, '')
+  || char(10) || s.cwd || char(10) || s.machine || char(10) || s.os_user || char(10) || s.session_id)`;
+
+/** ccx.v1.AgentKind の値を全部。session_digest の鍵は agent を含むので、名指ししないと索引を session_id まで使えない。
+ * 種類は id から決まる (digest.ts の agentKindOf) ので、1 つの session に当たる行は 1 つ。その決め方を変えるときは、目印を消して
+ * 写しを作り直す。残った古い種類の行があると、同じ session が 2 度並ぶ */
+const AGENT_KINDS = sql.raw(Object.values(AgentKind).filter((v) => typeof v === "number").join(", "));
+
 /**
- * session を session_summary (ingest が events と同じトランザクションで更新する写し) から読む (#307)。
- * events を集計しないので件数に依らず軽い。session_summary を DROP して起動し直すと events の派生列から
- * 作り直る (db/open.ts)。payload は読み直さないので、パーサを直したときは先に events の派生列を埋め直す。
+ * ListSessions の FROM と WHERE。一覧と件数で同じものを使う。
  *
- * session の統計 (first / last seen、件数、last hook) は hook の event (CLAUDE_CODE_HOOK)
- * だけから作る。宣言状態 (CCX_SESSION_STATE) は混ぜず、一覧に載った session ごとに最新の
- * 1 件を別に引く (#127)。印だけ届いて hook が 1 件も無い session は一覧に出ない —
- * center が一覧するのは hook が観測した session で、印はその属性 (ccx-agent が配線されて
- * いないマシンの印は届いても見えない)。印が後から立っても last_seen は動かない。
+ * session は session_summary (ingest が events と同じトランザクションで更新する写し) から読む (#307)。宣言状態
+ * (session_state)、会話の抜き書き (session_digest)、動いている一覧 (agent_running) は、載った session の属性として
+ * 横に付ける。印だけ届いて hook が 1 件も無い session は一覧に出ない — center が一覧するのは hook が観測した session で、
+ * 印はその属性 (ccx-agent が配線されていないマシンの印は届いても見えない)。
  *
- * 「動いているか」(#261) も同じ考え方で別に引く。宣言状態と同じく hook の集計には
- * 混ぜない — 動いている一覧は session の状態であって、その session が何をした記録
- * ではない。件数も last_seen も動かさない。
+ * 絞り込みを全部 SQL で済ませるのは、LIMIT を効かせるため (#270)。JS で絞ると、全 session を読んでからでないと切れない。
+ */
+function sessionsFrom(f: ListSessionsFilter): { live: SQL; from: SQL; where: SQL } {
+  const freshSince = (f.nowMs ?? Date.now()) - RUNNING_FRESH_MS;
+  // DISTINCT は、同じ id を 2 度載せた一覧で行が増えないように
+  const live = sql`live AS MATERIALIZED (
+    SELECT DISTINCT a.machine, a.os_user, j.value AS session_id
+    FROM agent_running a, json_each(a.session_ids) j WHERE a.received_at_ms >= ${freshSince}
+  )`;
+  const from = sql`
+    FROM session_summary s
+    LEFT JOIN session_state st ON st.machine = s.machine AND st.os_user = s.os_user AND st.session_id = s.session_id
+    LEFT JOIN session_digest d ON d.machine = s.machine AND d.os_user = s.os_user AND d.agent IN (${AGENT_KINDS}) AND d.session_id = s.session_id
+    LEFT JOIN agent_running a ON a.machine = s.machine AND a.os_user = s.os_user AND a.received_at_ms >= ${freshSince}
+    LEFT JOIN live l ON l.machine = s.machine AND l.os_user = s.os_user AND l.session_id = s.session_id`;
+
+  const where: SQL[] = [sql`1`];
+  if (f.machine) where.push(sql`s.machine = ${f.machine}`);
+  if (f.user) where.push(sql`s.os_user = ${f.user}`);
+  if (f.activeOnly) where.push(sql`s.ended_at_ms IS NULL`);
+  if (f.stoppedOnly) {
+    where.push(sql`l.session_id IS NULL AND coalesce(st.archived, 0) = 0`);
+    if (!f.includeUnknown) where.push(sql`a.machine IS NOT NULL`);
+  }
+  for (const word of (f.query ?? "").split(/\s+/)) if (word !== "") where.push(sql`instr(${SEARCHED}, lower(${word})) > 0`);
+  return { live, from, where: sql.join(where, sql` AND `) };
+}
+
+/**
+ * last_seen の新しい順に limit 件。liveness は (machine, user) の最新の一覧だけで決める。一覧が無いか古ければ unknown で、
+ * 止まったとは言わない
  */
 export function listSessions(db: Db, f: ListSessionsFilter): SessionRow[] {
-  const where: SQL[] = [sql`1`];
-  if (f.machine) where.push(sql`machine = ${f.machine}`);
-  if (f.user) where.push(sql`os_user = ${f.user}`);
-  if (f.activeOnly) where.push(sql`ended_at_ms IS NULL`);
-
-  // stoppedOnly を絞るには宣言状態 (下のクエリ) が要る。SQL 側で limit を効かせると、
-  // 開かない session が枠を占めたまま「候補が無い」ことになるので、このときだけ limit
-  // を外して全部読み、JS で絞ってから limit を切る。
-  const limit = f.stoppedOnly ? sql`` : sql`LIMIT ${f.limit}`;
-
+  const { live, from, where } = sessionsFrom(f);
+  const c = f.after;
+  // 1 つめの条件で索引の範囲が決まり、2 つめは同じ時刻の中の続き
+  const after = c
+    ? sql`AND s.last_seen_ms <= ${c.lastSeenMs} AND (s.last_seen_ms < ${c.lastSeenMs} OR (s.machine, s.os_user, s.session_id) > (${c.machine}, ${c.user}, ${c.sessionId}))`
+    : sql``;
   const rows = db.all<{
     machine: string;
     os_user: string;
@@ -327,19 +350,28 @@ export function listSessions(db: Db, f: ListSessionsFilter): SessionRow[] {
     transcript_path: string;
     last_hook: string;
     event_count: number;
+    liveness: SessionRow["liveness"];
+    archived: number | null;
+    label: string;
+    task: string;
+    role: string;
+    metadata: string;
+    turns: number | null;
+    first_prompt: string;
+    last_reply: string;
+    last_talked_ms: number;
   }>(sql`
-    SELECT machine, os_user, session_id, first_seen_ms, last_seen_ms, ended_at_ms,
-           cwd, transcript_path, last_hook, event_count
-    FROM session_summary
-    WHERE ${sql.join(where, sql` AND `)}
-    ORDER BY last_seen_ms DESC
-    ${limit}
+    WITH ${live}
+    SELECT s.machine, s.os_user, s.session_id, s.first_seen_ms, s.last_seen_ms, s.ended_at_ms, s.cwd, s.transcript_path, s.last_hook, s.event_count,
+           CASE WHEN a.machine IS NULL THEN 'unknown' WHEN l.session_id IS NULL THEN 'stopped' ELSE 'running' END AS liveness,
+           st.archived, st.label, st.task, st.role, st.metadata,
+           d.turns, d.first_prompt, d.last_reply, d.last_talked_ms
+    ${from}
+    WHERE ${where} ${after}
+    ORDER BY s.last_seen_ms DESC, s.machine, s.os_user, s.session_id
+    LIMIT ${f.limit}
   `);
-
-  const nowMs = f.nowMs ?? Date.now();
-  const states = latestStates(db, rows);
-  const lists = freshRunning(db, rows, nowMs);
-  const sessions: Omit<SessionRow, "digest">[] = rows.map((r) => ({
+  return rows.map((r) => ({
     machine: r.machine,
     user: r.os_user,
     sessionId: r.session_id,
@@ -350,130 +382,16 @@ export function listSessions(db: Db, f: ListSessionsFilter): SessionRow[] {
     transcriptPath: r.transcript_path,
     lastHook: r.last_hook,
     eventCount: r.event_count,
-    state: states.get(`${r.machine}\0${r.os_user}\0${r.session_id}`) ?? null,
-    liveness: livenessOf(lists.get(`${r.machine}\0${r.os_user}`), r.session_id),
+    state: r.archived === null ? null : { archived: r.archived === 1, label: r.label, task: r.task, role: r.role, metadata: JSON.parse(r.metadata) as Record<string, string> },
+    liveness: r.liveness,
+    digest: r.turns === null ? null : { firstPrompt: r.first_prompt, lastReply: r.last_reply, turns: r.turns, lastTalkedMs: r.last_talked_ms },
   }));
-
-  // 抜き書きは返す行の分だけを引く。stoppedOnly では絞る前の全 session がここまで来る
-  const listed = f.stoppedOnly ? sessions.filter((s) => s.liveness === "stopped" && s.state?.archived !== true).slice(0, f.limit) : sessions;
-  const digests = readDigests(db, listed);
-  return listed.map((s, i) => ({ ...s, digest: digests[i]! }));
 }
 
-/**
- * 一覧の session ごとに、最新の「読める」宣言状態を 1 件だけ返す (履歴を全部は読まない)。
- *
- * - 読めない payload は無いものとして扱う — 最新が読めなければその前の読める 1 件
- *   (読めない event を墓標にしない)
- * - 「最新」は送り手が付けた `rev` (その machine の CLI が送る直前の時刻 ms)。1 つの
- *   (machine, user, session) の中では同じ時計なので比べられる。到着順だけで決めると、
- *   先に書いて遅れて届いた古い写しが後から勝つ。rev が同じ (同じ ms) か無い (rev を
- *   送らない版) ときだけ到着順 (rowid)
- */
-function latestStates(db: Db, keys: { machine: string; os_user: string; session_id: string }[]): Map<string, SessionState> {
-  const out = new Map<string, SessionState>();
-  if (keys.length === 0) return out;
-  // stoppedOnly では全件がここに来るので、IN (...) を 1 つにまとめない。bun の SQLite は 1 文に 25 万個まで
-  // 変数を受けた (2026-10-18 実測、250001 個で too many SQL variables)。1 件に 3 個使うので、約 8.3 万 session で届く
-  for (let i = 0; i < keys.length; i += CHUNK) {
-    const tuples = keys.slice(i, i + CHUNK).map((k) => sql`(${k.machine}, ${k.os_user}, ${k.session_id})`);
-    const rows = db.all<{ machine: string; os_user: string; session_id: string; payload: string }>(sql`
-      SELECT machine, os_user, session_id, payload
-      FROM (
-        SELECT machine, os_user, session_id, doc AS payload,
-               ROW_NUMBER() OVER (
-                 PARTITION BY machine, os_user, session_id
-                 ORDER BY coalesce(json_extract(doc, '$.rev'), 0) DESC, rid DESC
-               ) AS rn
-        FROM (
-          SELECT machine, os_user, session_id, rowid AS rid, CAST(payload AS TEXT) AS doc
-          FROM events
-          WHERE producer = ${sql.raw(String(Producer.CCX_SESSION_STATE))} AND (machine, os_user, session_id) IN (${sql.join(tuples, sql`, `)})
-        )
-        WHERE json_valid(doc) AND json_type(doc, '$.state') = 'object'
-      )
-      WHERE rn = 1
-    `);
-    for (const r of rows) {
-      const s = parseState(new TextEncoder().encode(r.payload));
-      if (s) out.set(`${r.machine}\0${r.os_user}\0${r.session_id}`, s);
-    }
-  }
-  return out;
-}
-
-/**
- * (machine, user) ごとに、まだ新しい「動いている一覧」を 1 件だけ返す (古いのは読まない)。
- *
- * agent_running は 1 行が最新の写しなので、履歴を辿る必要は無い。鮮度は SQL 側で切る。
- * 返り値に無い (machine, user) には一覧が届いていないので unknown になる
- */
-function freshRunning(db: Db, keys: { machine: string; os_user: string }[], nowMs: number): Map<string, RunningList> {
-  const out = new Map<string, RunningList>();
-  const tuples: SQL[] = [];
-  const seen = new Set<string>();
-  for (const k of keys) {
-    const key = `${k.machine}\0${k.os_user}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    tuples.push(sql`(${k.machine}, ${k.os_user})`);
-  }
-  // (machine, user) は重複を除いてあるので数はマシンとユーザーの数だけだが、latestStates と同じく分けて引く
-  for (let i = 0; i < tuples.length; i += CHUNK) {
-    const rows = db.all<{ machine: string; os_user: string; session_ids: string }>(sql`
-      SELECT machine, os_user, session_ids
-      FROM agent_running
-      WHERE received_at_ms >= ${nowMs - RUNNING_FRESH_MS}
-        AND (machine, os_user) IN (${sql.join(tuples.slice(i, i + CHUNK), sql`, `)})
-    `);
-    for (const r of rows) {
-      out.set(`${r.machine}\0${r.os_user}`, new Set(parseIds(r.session_ids)));
-    }
-  }
-  return out;
-}
-
-/** 一覧は center が JSON の配列として書き込んだ値。読めないものを「何もない」とは言わない */
-function parseIds(sessionIds: string): string[] {
-  const v = JSON.parse(sessionIds) as unknown;
-  if (!Array.isArray(v) || !v.every((id) => typeof id === "string")) {
-    throw new Error(`agent_running.session_ids is not an array of strings: ${sessionIds}`);
-  }
-  return v;
-}
-
-/** 一覧が無い (machine, user) のときは unknown。止まったとは言わない */
-function livenessOf(ids: RunningList | undefined, sessionId: string): SessionRow["liveness"] {
-  if (!ids) return "unknown";
-  return ids.has(sessionId) ? "running" : "stopped";
-}
-
-/**
- * packages/core/src/session-state.ts の META_KEY と同じ (hub は core に依存しない)。events には
- * 届いた payload のまま残る。落とすのは読むとき: 形の崩れた key を ListSessions で返さない
- */
-const META_KEY = /^[a-z0-9_][a-z0-9_.-]{0,127}$/;
-/** packages/core/src/session-state.ts の ROLE と同じ。合わない role は「無い」として持つ */
-const ROLE = /^[^\p{Cc}\u2028\u2029]*$/u;
-
-function parseState(payload: Uint8Array): SessionState | null {
-  try {
-    const o = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)) as { state?: Record<string, unknown> };
-    const s = o?.state;
-    if (!s || typeof s !== "object" || Array.isArray(s)) return null;
-    return {
-      archived: s.archived === true,
-      label: typeof s.label === "string" ? s.label : "",
-      task: typeof s.task === "string" ? s.task : "",
-      role: typeof s.role === "string" && ROLE.test(s.role) ? s.role : "",
-      metadata:
-        s.metadata && typeof s.metadata === "object" && !Array.isArray(s.metadata)
-          ? Object.fromEntries(Object.entries(s.metadata).filter(([k, v]) => META_KEY.test(k) && typeof v === "string"))
-          : {},
-    };
-  } catch {
-    return null;
-  }
+/** 条件に合う session の数。limit と after は見ない */
+export function countSessions(db: Db, f: ListSessionsFilter): number {
+  const { live, from, where } = sessionsFrom(f);
+  return db.all<{ n: number }>(sql`WITH ${live} SELECT count(*) AS n ${from} WHERE ${where}`)[0]!.n;
 }
 
 export type ListEventsFilter = {

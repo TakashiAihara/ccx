@@ -174,11 +174,28 @@ message ListSessionsRequest {
 
   // LIVENESS_STOPPED で、宣言状態が archived でないものだけ。開き直す候補 (#261)。
   bool stopped_only = 5;
+
+  // 空白で区切った語を全部含む session だけ。見る所は label、task、最初に頼んだこと、最後の返答、
+  // cwd、machine、user、session_id で、英字の大文字と小文字は分けない。空なら絞らない。
+  string query = 6;
+
+  // 前の応答の next_page_token。空なら先頭から。他の条件は前の要求と同じにする。
+  string page_token = 7;
+
+  // stopped_only のとき、動いているとも止まっているとも言えない (LIVENESS_UNSPECIFIED) ものも含める。
+  // ccx-agent の報告が途切れたマシンの session はこれで出る。
+  bool include_unknown = 8;
 }
 
 message ListSessionsResponse {
   // last_seen の新しい順。
   repeated Session sessions = 1;
+
+  // 続きがあれば、次の要求の page_token に入れる値。無ければ空。
+  string next_page_token = 2;
+
+  // page と limit に依らず、条件に合う session の数。
+  uint32 total_size = 3;
 }
 
 message ListEventsRequest {

@@ -481,13 +481,8 @@ describe("ccx-agent の回収の記録 (PRODUCER_CCX_AGENT_REAPED、docs/design/
   });
 });
 
-describe("listSessions の宣言状態の引き方 (#307)", () => {
-  test("session ごとの宣言状態は宣言状態だけの部分 index で引き、hook の event をたどらない", () => {
-    ingest(db, [
-      ev({ payload: { session_id: "s", hook_event_name: "Stop" } }),
-      ev({ producer: Producer.CCX_SESSION_STATE, payload: { session_id: "s", state: { archived: true } } }),
-    ]);
-
+describe("listSessions の読み方 (#307, #270)", () => {
+  test("一覧は並べ直さずに LIMIT で止まり、events を読まない (#270)", () => {
     // listSessions が実際に出す SQL を捕まえて、その計画を見る
     const seen: string[] = [];
     const prepare = db.$client.prepare.bind(db.$client);
@@ -496,17 +491,24 @@ describe("listSessions の宣言状態の引き方 (#307)", () => {
       return prepare(q);
     }) as typeof db.$client.prepare;
     try {
-      expect(listSessions(db, { limit: 10 })[0]!.state?.archived).toBe(true);
+      const after = { lastSeenMs: 1, machine: "m1", user: "dev", sessionId: "s" };
+      listSessions(db, { limit: 10, stoppedOnly: true });
+      listSessions(db, { limit: 10, stoppedOnly: true, after });
     } finally {
       db.$client.prepare = prepare;
     }
 
-    const stateSql = seen.filter((q) => q.includes("json_extract(doc, '$.rev')"));
-    expect(stateSql).toHaveLength(1);
-    const plan = (db.$client.query(`EXPLAIN QUERY PLAN ${stateSql[0]}`).all("m1", "dev", "s") as { detail: string }[]).map((p) => p.detail).join("\n");
-    const seek = plan.match(/events USING INDEX events_state_session_idx \(([^)]*)\)/)?.[1] ?? "";
-    expect(seek.split(" AND ").sort()).toEqual(["machine=?", "os_user=?", "session_id=?"]);
-    expect(plan).not.toContain("events USING INDEX events_session_idx");
+    expect(seen).toHaveLength(2);
+    for (const q of seen) {
+      const args = Array.from({ length: (q.match(/\?/g) ?? []).length }, () => 1);
+      const plan = (db.$client.prepare(`EXPLAIN QUERY PLAN ${q}`).all(...args) as { detail: string }[]).map((p) => p.detail).join("\n");
+      expect(plan).toMatch(/(SCAN|SEARCH) s USING INDEX session_summary_order_idx/);
+      expect(plan).not.toContain("ORDER BY");
+      expect(plan).not.toContain("events");
+      // 横に付ける表は、どれも session_id まで索引で引く
+      expect(plan).toMatch(/SEARCH st USING INDEX \S+ \(machine=\? AND os_user=\? AND session_id=\?\)/);
+      expect(plan).toMatch(/SEARCH d USING INDEX \S+ \(machine=\? AND os_user=\? AND agent=\? AND session_id=\?\)/);
+    }
   });
 
   test("宣言状態の index は宣言状態の行だけを持つ部分 index (#340)", () => {

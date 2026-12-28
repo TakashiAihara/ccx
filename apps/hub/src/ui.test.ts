@@ -95,15 +95,8 @@ test("only GET and HEAD of /ui itself skip the token", async () => {
 });
 
 test("the JSON the page sends is what the center reads", async () => {
-  // ページが送るのと同じ上限で呼ぶ。ページ側の値はページから読む
+  // 一覧の要求は ui-page.test.ts が、ページの script を動かして見る
   const { html } = await pageScript();
-  const limit = Number(/const LIST_LIMIT = (\d+);/.exec(html)?.[1]);
-  expect(limit).toBe(500);
-  expect(html).toContain("{ stoppedOnly: true, limit: LIST_LIMIT }");
-  const list = await rpc("ccx.v1.FleetService/ListSessions", { stoppedOnly: true, limit }, TOKEN);
-  expect(list.status).toBe(200);
-  expect(await list.json()).toEqual({});
-
   const key = { machine: "m1", user: "u1", sessionId: "11111111-2222-3333-4444-555555555555" };
   const put = await rpc("ccx.v1.ResumeService/RequestResume", { key, waitSeconds: 40 }, TOKEN);
   expect(put.status).toBe(200);
@@ -147,10 +140,12 @@ test("a listed session carries what was asked, the last answer and its agent, in
   for (const name of ["d.firstPrompt", "d.lastReply", "d.turns", "d.lastTalked", '"AGENT_KIND_DEVIN"']) expect(script).toContain(name);
 
   // Open is for Claude Code only. proto3 JSON leaves out an unspecified kind
-  const src = /function cannotOpen\(agent\) \{[\s\S]*?\n  \}/.exec(script)![0];
-  const cannotOpen = new Function(`return (${src})`)() as (agent?: string) => string;
-  expect(cannotOpen("AGENT_KIND_CLAUDE_CODE")).toBe("");
-  expect(cannotOpen("AGENT_KIND_DEVIN")).toContain("Devin");
+  const src = /function cannotOpen\(agent, liveness, machine\) \{[\s\S]*?\n  \}/.exec(script)![0];
+  const cannotOpen = new Function(`return (${src})`)() as (agent?: string, liveness?: string, machine?: string) => string;
+  expect(cannotOpen("AGENT_KIND_CLAUDE_CODE", "LIVENESS_STOPPED", "m1")).toBe("");
+  // a machine whose ccx-agent stopped reporting: its sessions are listed, and may be running
+  expect(cannotOpen("AGENT_KIND_CLAUDE_CODE", undefined, "m1")).toContain("m1 has not reported");
+  expect(cannotOpen("AGENT_KIND_DEVIN", "LIVENESS_STOPPED", "m1")).toContain("Devin");
   expect(cannotOpen(undefined)).toContain("cannot open");
 
   // the page never offers Open for a Devin session, and the center refuses one anyway

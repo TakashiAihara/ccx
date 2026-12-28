@@ -151,7 +151,7 @@ The center, the agents and the CLI of one release go together: no release before
 the resume concern, and the claim token and the request phases are new in the same change.
 
 The center serves a page at `/ui` over the same list: label, what was first asked, the last answer,
-the number of turns, task, cwd, machine, user and age per stopped session, a filter over those, and an
+the number of turns, task, cwd, machine, user and age per stopped session, a search, and an
 Open button per row. The asked and answer texts are the first 300 characters of the hook payloads
 (`UserPromptSubmit`'s `prompt`, `Stop`'s `last_assistant_message`), copied as they came: nothing is
 summarized or judged. Heartbeat turns are left out of the texts, the turn count and "last talked"; a
@@ -159,9 +159,17 @@ heartbeat's answer is told by being only `.`. The center keeps them in `session_
 rebuild from the events, keyed by agent kind as well as machine, user and session id. Devin sessions
 reach the center too (it is inferred that Devin runs the hooks in Claude Code's settings). The running
 list counts only Claude Code processes and `ccx session resume` opens only Claude Code, so a Devin row
-says ccx cannot tell whether it is running, and has Open turned off. The list is the newest 500; when it comes
-back full the page says so, and the filter only searches those 500. A row's phase comes from the
-newest request for its session. Above the list, "Recent requests" shows the last 50 requests
+says ccx cannot tell whether it is running, and has Open turned off.
+
+The list comes a page of 100 at a time, newest first, and "Show more" adds one; the page says how many
+of the total it shows. The search is the center's (`ListSessions.query`), over every session and not
+only the rows on the page: a session matches when it holds every word, in its label, task, asked, last
+answer, cwd, machine, user or id. `page_token` is the place of the last row, so a session that moves to
+the top while someone pages is not given twice further down. The declared state is kept in
+`session_state`, one row per session holding the newest one, so that the filter, the search and the
+limit all run in SQL (#270).
+
+A row's phase comes from the newest request for its session. Above the list, "Recent requests" shows the last 50 requests
 (`ListResumeRequests`), so a session that opened and left the list keeps its result there. The page
 rereads the requests every 2 s while one is unfinished and every 30 s otherwise, and only while the
 tab is visible; it rereads at once when the tab becomes visible again. It does not give up on a
@@ -173,5 +181,6 @@ as it is; on a 401 it asks for the token, keeps it in the browser's localStorage
 Bearer. The CSP allows the one script on the page, by its hash, and nothing inline beyond it. It
 lets the page talk only to the center that served it (`connect-src 'self'`) and stops other
 origins' scripts, styles and images from loading into it. It does not stop navigation or
-`window.open`. A session whose machine has no fresh running list is neither running nor stopped,
-so it is not on the page.
+`window.open`. A session whose machine has no fresh running list is neither running nor stopped. It is
+on the page (`include_unknown`), with Open off and the reason, since a machine that went quiet is one way
+a session gets forgotten. `ccx session ls --stopped` still leaves it out.

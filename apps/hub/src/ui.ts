@@ -5,7 +5,10 @@ export const UI_SCRIPT = String.raw`(() => {
   "use strict";
   const TOKEN_KEY = "ccx-center-token";
   const WAIT_SECONDS = 40;
-  const LIST_LIMIT = 500;
+  const PAGE = 100;
+  // what the center gives in one answer at most
+  const MAX_LIMIT = 1000;
+  const SEARCH_WAIT_MS = 250;
   const RECENT_LIMIT = 50;
   const PENDING_MS = 2000;
   const REFRESH_MS = 30000;
@@ -18,6 +21,7 @@ export const UI_SCRIPT = String.raw`(() => {
   const search = $("search");
   const listMsg = $("list-msg");
   const reqMsg = $("req-msg");
+  const more = $("more");
   const rows = $("rows");
   const recent = $("recent");
 
@@ -28,11 +32,17 @@ export const UI_SCRIPT = String.raw`(() => {
   const busy = new Set();
   let sessions = [];
   let requests = [];
+  // how many rows the person asked for: PAGE, and PAGE more per press of "Show more"
+  let want = PAGE;
+  // labels seen so far, so that a request keeps its label when a search takes its session off the list
+  const labels = new Map();
 
   // gen moves when the token changes or the gate comes back; a response from an older gen writes nothing
   let gen = 0;
   // one list read and one request read in flight at a time; an answer from an older gen is dropped
   let listGen = -1;
+  let listAgain = false;
+  let searchTimer = 0;
   let reqGen = -1;
   let reqAgain = false;
   let reqTimer = 0;
@@ -124,8 +134,11 @@ export const UI_SCRIPT = String.raw`(() => {
   }
 
   // the ccx-agent counts only Claude Code processes as running, and only a Claude Code session can be opened
-  function cannotOpen(agent) {
-    if (agent === "AGENT_KIND_CLAUDE_CODE") return "";
+  function cannotOpen(agent, liveness, machine) {
+    if (agent === "AGENT_KIND_CLAUDE_CODE") {
+      // proto3 JSON leaves out LIVENESS_UNSPECIFIED
+      return liveness ? "" : "the ccx-agent on " + machine + " has not reported for 5 minutes, so whether this is running is not known";
+    }
     if (agent === "AGENT_KIND_DEVIN") return "ccx cannot tell whether a Devin session is running, and cannot open one yet";
     return "the id is not one of a known agent, so ccx cannot open this session";
   }
@@ -154,7 +167,12 @@ export const UI_SCRIPT = String.raw`(() => {
   function newGen() {
     gen++;
     reqAgain = false;
+    listAgain = false;
     clearTimeout(reqTimer);
+    clearTimeout(searchTimer);
+    want = PAGE;
+    more.hidden = true;
+    labels.clear();
     rowsByKey.clear();
     rowErr.clear();
     busy.clear();
@@ -195,7 +213,7 @@ export const UI_SCRIPT = String.raw`(() => {
     return row;
   }
 
-  function fill(row, rk, s, q) {
+  function fill(row, rk, s) {
     const st = s.state || {};
     // a request put before the session was last seen belongs to an earlier stop of it (the session
     // opened and ran since), so it no longer says anything about this row
@@ -203,7 +221,7 @@ export const UI_SCRIPT = String.raw`(() => {
     const status = latest ? statusOf(latest) : { text: "", open: true };
     const err = rowErr.get(rk) || "";
     const agent = s.key.agent === "AGENT_KIND_DEVIN" ? "Devin" : "";
-    const refusal = cannotOpen(s.key.agent);
+    const refusal = cannotOpen(s.key.agent, s.liveness, s.key.machine);
     const note = refusal || err || status.text;
     const d = s.digest || {};
     row.s = s;
@@ -225,14 +243,11 @@ export const UI_SCRIPT = String.raw`(() => {
     row.seen.textContent = ago(s.lastSeen);
     row.sid.textContent = s.key.sessionId.slice(0, 8);
     row.sid.title = s.key.sessionId;
-    const hay = [st.label, d.firstPrompt, d.lastReply, st.task, s.cwd, s.key.machine, s.key.user, s.key.sessionId];
-    row.tr.hidden = q !== "" && !hay.some((v) => (v || "").toLowerCase().includes(q));
   }
 
   // rows are reused by key, so a reload changes text and disabled state only; a row moves only when
   // the server's order changed
   function renderRows() {
-    const q = search.value.trim().toLowerCase();
     const keys = new Set(sessions.map((s) => rowKey(s.key)));
     for (const [rk, row] of rowsByKey) {
       if (!keys.has(rk)) {
@@ -243,7 +258,7 @@ export const UI_SCRIPT = String.raw`(() => {
     sessions.forEach((s, i) => {
       const rk = rowKey(s.key);
       const row = rowsByKey.get(rk) || makeRow(rk);
-      fill(row, rk, s, q);
+      fill(row, rk, s);
       if (rows.children[i] !== row.tr) rows.insertBefore(row.tr, rows.children[i] || null);
     });
   }
@@ -260,8 +275,7 @@ export const UI_SCRIPT = String.raw`(() => {
     }
     for (const r of requests) {
       const rk = rowKey(r.key);
-      const listed = sessions.find((s) => rowKey(s.key) === rk);
-      const label = listed && listed.state && listed.state.label ? listed.state.label : "-";
+      const label = labels.get(rk) || "-";
       const sid = td(r.key.sessionId.slice(0, 8));
       sid.title = r.key.sessionId;
       const tr = document.createElement("tr");
@@ -282,26 +296,49 @@ export const UI_SCRIPT = String.raw`(() => {
     renderRecent();
   }
 
+  // the newest count rows that match, over as many answers as that takes. Stops early once current() is
+  // false, since load() drops what was read then
+  async function readList(query, count, current) {
+    const out = [];
+    let pageToken = "";
+    for (;;) {
+      const limit = Math.min(MAX_LIMIT, count - out.length);
+      const data = await rpc("/ccx.v1.FleetService/ListSessions", { stoppedOnly: true, includeUnknown: true, query, limit, pageToken });
+      out.push(...(data.sessions || []));
+      pageToken = data.nextPageToken || "";
+      if (!pageToken || out.length >= count || !current()) return { sessions: out, total: data.totalSize || 0, more: pageToken !== "" };
+    }
+  }
+
   async function load() {
-    if (app.hidden || listGen === gen) return;
+    if (app.hidden) return;
+    if (listGen === gen) {
+      listAgain = true;
+      return;
+    }
     const g = gen;
+    const query = search.value.trim();
+    const count = want;
     listGen = g;
-    // the first list takes seconds on a large center; an empty table alone reads as broken
+    // the first list can take a while; an empty table alone reads as broken
     if (!sessions.length) {
       listMsg.className = "msg";
       listMsg.textContent = "loading...";
     }
     try {
-      const data = await rpc("/ccx.v1.FleetService/ListSessions", { stoppedOnly: true, limit: LIST_LIMIT });
+      const data = await readList(query, count, () => g === gen && query === search.value.trim());
       if (g !== gen) return;
-      sessions = data.sessions || [];
-      listMsg.className = "msg";
-      if (sessions.length === LIST_LIMIT) {
-        listMsg.textContent =
-          "showing the newest " + LIST_LIMIT + "; narrow it with the filter or ccx session ls --stopped (the filter only searches these)";
-      } else {
-        listMsg.textContent = sessions.length ? "" : "no stopped sessions";
+      // the search changed while this one was read: its rows are not what the box says any more
+      if (query !== search.value.trim()) {
+        listAgain = true;
+        return;
       }
+      sessions = data.sessions;
+      for (const s of sessions) labels.set(rowKey(s.key), (s.state && s.state.label) || "");
+      more.hidden = !data.more;
+      listMsg.className = "msg";
+      if (sessions.length) listMsg.textContent = sessions.length < data.total ? sessions.length + " of " + data.total + " sessions" : data.total === 1 ? "1 session" : data.total + " sessions";
+      else listMsg.textContent = query ? "no session matches" : "no stopped sessions";
       render();
     } catch (e) {
       if (g !== gen) return;
@@ -310,6 +347,10 @@ export const UI_SCRIPT = String.raw`(() => {
       listMsg.textContent = errText(e);
     } finally {
       if (listGen === g) listGen = -1;
+      if (g === gen && listAgain) {
+        listAgain = false;
+        load();
+      }
     }
   }
 
@@ -404,7 +445,17 @@ export const UI_SCRIPT = String.raw`(() => {
     load();
     loadRequests();
   });
-  search.addEventListener("input", renderRows);
+  search.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      want = PAGE;
+      load();
+    }, SEARCH_WAIT_MS);
+  });
+  more.addEventListener("click", () => {
+    want += PAGE;
+    load();
+  });
   document.addEventListener("visibilitychange", () => {
     if (visible()) {
       load();
@@ -429,7 +480,7 @@ export const UI_HTML = String.raw`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ccx stopped sessions</title>
+<title>ccx sessions</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -490,6 +541,7 @@ button {
 }
 button.primary { border-color: var(--accent); color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: default; }
+.scroll + .bar { margin-top: 8px; }
 .msg { margin: 8px 0; color: var(--muted); }
 .msg.err { color: var(--bad); }
 .scroll {
@@ -530,7 +582,7 @@ td.talk { white-space: normal; overflow-wrap: anywhere; min-width: 22rem; max-wi
 
 <section id="app" hidden>
   <div class="bar">
-    <input id="search" type="search" placeholder="filter by label, asked, last answer, task, cwd, machine, user or session id" aria-label="filter">
+    <input id="search" type="search" maxlength="200" placeholder="search all: label, asked, last answer, task, cwd, machine, user or session id" aria-label="search">
     <button id="refresh" type="button">Refresh</button>
     <button id="forget" type="button">Forget token</button>
   </div>
@@ -572,6 +624,7 @@ td.talk { white-space: normal; overflow-wrap: anywhere; min-width: 22rem; max-wi
       <tbody id="rows"></tbody>
     </table>
   </div>
+  <div class="bar"><button id="more" type="button" hidden>Show more</button></div>
 </section>
 
 <script>${UI_SCRIPT}</script>

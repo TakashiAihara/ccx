@@ -649,9 +649,17 @@ type ListSessionsRequest struct {
 	// 既定 100、上限 1000。
 	Limit uint32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	// LIVENESS_STOPPED で、宣言状態が archived でないものだけ。開き直す候補 (#261)。
-	StoppedOnly   bool `protobuf:"varint,5,opt,name=stopped_only,json=stoppedOnly,proto3" json:"stopped_only,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	StoppedOnly bool `protobuf:"varint,5,opt,name=stopped_only,json=stoppedOnly,proto3" json:"stopped_only,omitempty"`
+	// 空白で区切った語を全部含む session だけ。見る所は label、task、最初に頼んだこと、最後の返答、
+	// cwd、machine、user、session_id で、英字の大文字と小文字は分けない。空なら絞らない。
+	Query string `protobuf:"bytes,6,opt,name=query,proto3" json:"query,omitempty"`
+	// 前の応答の next_page_token。空なら先頭から。他の条件は前の要求と同じにする。
+	PageToken string `protobuf:"bytes,7,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// stopped_only のとき、動いているとも止まっているとも言えない (LIVENESS_UNSPECIFIED) ものも含める。
+	// ccx-agent の報告が途切れたマシンの session はこれで出る。
+	IncludeUnknown bool `protobuf:"varint,8,opt,name=include_unknown,json=includeUnknown,proto3" json:"include_unknown,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ListSessionsRequest) Reset() {
@@ -719,10 +727,35 @@ func (x *ListSessionsRequest) GetStoppedOnly() bool {
 	return false
 }
 
+func (x *ListSessionsRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *ListSessionsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+func (x *ListSessionsRequest) GetIncludeUnknown() bool {
+	if x != nil {
+		return x.IncludeUnknown
+	}
+	return false
+}
+
 type ListSessionsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// last_seen の新しい順。
-	Sessions      []*Session `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	Sessions []*Session `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	// 続きがあれば、次の要求の page_token に入れる値。無ければ空。
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// page と limit に依らず、条件に合う session の数。
+	TotalSize     uint32 `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -762,6 +795,20 @@ func (x *ListSessionsResponse) GetSessions() []*Session {
 		return x.Sessions
 	}
 	return nil
+}
+
+func (x *ListSessionsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *ListSessionsResponse) GetTotalSize() uint32 {
+	if x != nil {
+		return x.TotalSize
+	}
+	return 0
 }
 
 type ListEventsRequest struct {
@@ -970,16 +1017,23 @@ const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\x0fhook_event_name\x18\b \x01(\tR\rhookEventName\x12\x10\n" +
 	"\x03cwd\x18\t \x01(\tR\x03cwd\x12\x18\n" +
 	"\apayload\x18\n" +
-	" \x01(\fR\apayload\"\x9d\x01\n" +
+	" \x01(\fR\apayload\"\xfb\x01\n" +
 	"\x13ListSessionsRequest\x12\x18\n" +
 	"\amachine\x18\x01 \x01(\tR\amachine\x12\x12\n" +
 	"\x04user\x18\x02 \x01(\tR\x04user\x12\x1f\n" +
 	"\vactive_only\x18\x03 \x01(\bR\n" +
 	"activeOnly\x12\x14\n" +
 	"\x05limit\x18\x04 \x01(\rR\x05limit\x12!\n" +
-	"\fstopped_only\x18\x05 \x01(\bR\vstoppedOnly\"C\n" +
+	"\fstopped_only\x18\x05 \x01(\bR\vstoppedOnly\x12\x14\n" +
+	"\x05query\x18\x06 \x01(\tR\x05query\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\a \x01(\tR\tpageToken\x12'\n" +
+	"\x0finclude_unknown\x18\b \x01(\bR\x0eincludeUnknown\"\x8a\x01\n" +
 	"\x14ListSessionsResponse\x12+\n" +
-	"\bsessions\x18\x01 \x03(\v2\x0f.ccx.v1.SessionR\bsessions\"\xab\x02\n" +
+	"\bsessions\x18\x01 \x03(\v2\x0f.ccx.v1.SessionR\bsessions\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x1d\n" +
+	"\n" +
+	"total_size\x18\x03 \x01(\rR\ttotalSize\"\xab\x02\n" +
 	"\x11ListEventsRequest\x12\x18\n" +
 	"\amachine\x18\x01 \x01(\tR\amachine\x12\x12\n" +
 	"\x04user\x18\x02 \x01(\tR\x04user\x12\x1d\n" +
