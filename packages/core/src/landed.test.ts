@@ -275,6 +275,36 @@ describe("unpushedLanded (#220)", () => {
     expect((await unpushedLanded(w)).landed).toBe(true);
   });
 
+  test("the same content under another path that a name matches as a glob or a directory is not landed (#370)", async () => {
+    const w = await clone("glob");
+    await git(["switch", "--quiet", "-c", "glob", "origin/main"], w);
+    await commit(w, { "[id].tsx": "page\n" }, "add");
+    await git(["switch", "--quiet", "-c", "dir", "origin/main"], w);
+    await commit(w, { page: "page\n" }, "add");
+    await landOnMain({ "i.tsx": "page\n", "page/index.tsx": "page\n" });
+    await landOnMain({ "page/index.tsx": null });
+    await git(["fetch", "--quiet"], w);
+    expect(await unpushedLanded(w, { branch: "glob" })).toEqual({ landed: false, how: "not in origin/main", missing: ["[id].tsx"] });
+    expect(await unpushedLanded(w, { branch: "dir" })).toEqual({ landed: false, how: "not in origin/main", missing: ["page"] });
+
+    await landOnMain({ "[id].tsx": "page\n", page: "page\n", "z.txt": "z\n" });
+    await git(["fetch", "--quiet"], w);
+    expect((await unpushedLanded(w, { branch: "glob" })).landed).toBe(true);
+  });
+
+  test("a tag named like the compared ref is not compared with, here or in the mirror (#370)", async () => {
+    const w = await clone("tagged");
+    await git(["switch", "--quiet", "-c", "feat"], w);
+    await commit(w, { "tagged.txt": "work\n" }, "add");
+    await git(["tag", "origin/main"], w);
+    expect(await unpushedLanded(w)).toEqual({ landed: false, how: "not in origin/main", missing: ["tagged.txt"] });
+
+    const mirror = join(tmp, "tagged-mirror.git");
+    await git(["clone", "--quiet", "--mirror", remote, mirror]);
+    await git(["push", "--quiet", mirror, "feat:refs/tags/main"], w);
+    expect((await unpushedLanded(w, { mirror: { path: mirror, branch: "main" } })).landed).toBe(false);
+  });
+
   test("a submodule bump is seen even with ignore = all (#370)", async () => {
     const w = await clone("sub");
     await git(["switch", "--quiet", "-c", "feat"], w);

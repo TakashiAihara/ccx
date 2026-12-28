@@ -15,9 +15,12 @@ export async function git(args: string[], cwd?: string): Promise<string> {
   return (await run(cwd ? ["git", "-C", cwd, ...args] : ["git", ...args])).trim();
 }
 
-/** `-z` の出力を要素に割る。git() と違って端の空白を落とさない: 空白で始まるファイル名が別の名前になる */
-export async function gitZ(args: string[], cwd: string): Promise<string[]> {
-  return (await run(["git", "-C", cwd, ...args])).split("\0").filter((s) => s !== "");
+/**
+ * `-z` の出力を要素に割る。git() と違って端の空白を落とさない: 空白で始まるファイル名が別の名前になる。
+ * パスは pathspec ではなく名前として渡す: `[id].tsx` が i.tsx にも当たるのを防ぐ。bare は gitBare と同じ理由
+ */
+export async function gitZ(args: string[], dir: string, bare = false): Promise<string[]> {
+  return (await run(["git", bare ? "--git-dir" : "-C", dir, "--literal-pathspecs", ...args])).split("\0").filter((s) => s !== "");
 }
 
 /**

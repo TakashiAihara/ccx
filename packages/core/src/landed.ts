@@ -23,16 +23,23 @@ export type Landed =
 
 const lines = (s: string) => s.split("\n").filter((l) => l !== "");
 
-/** 比べる remote ref。origin/HEAD の先と、repodir を作った起点ブランチ (あれば) */
-async function candidates(path: string, baseBranch?: string): Promise<string[]> {
+/** ref の先の commit。無ければ "" */
+const commitOf = (ref: string, run: (args: string[]) => Promise<string>) =>
+  run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).catch(() => "");
+
+/**
+ * 比べる remote ref。origin/HEAD の先と、repodir を作った起点ブランチ (あれば)。
+ * ref は完全な名前で引いた commit で返す。短い名前 (origin/main) だと、同じ名前の tag が先に当たる
+ */
+async function candidates(path: string, baseBranch?: string): Promise<{ name: string; commit: string }[]> {
   const out: string[] = [];
-  const head = await git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], path).catch(() => "");
+  const head = await git(["symbolic-ref", "refs/remotes/origin/HEAD"], path).catch(() => "");
   if (head) out.push(head);
-  if (baseBranch) out.push(`origin/${baseBranch}`);
-  const exists = await Promise.all(
-    [...new Set(out)].map(async (r) => ((await git(["rev-parse", "--verify", "--quiet", `${r}^{commit}`], path).catch(() => "")) ? r : "")),
+  if (baseBranch) out.push(`refs/remotes/origin/${baseBranch}`);
+  const found = await Promise.all(
+    [...new Set(out)].map(async (r) => ({ name: r.replace(/^refs\/remotes\//, ""), commit: await commitOf(r, (a) => git(a, path)) })),
   );
-  return exists.filter((r) => r !== "");
+  return found.filter((r) => r.commit !== "");
 }
 
 export type LandedOptions = {
@@ -57,7 +64,7 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
   const head = await git(["rev-parse", "--verify", opts.branch === undefined ? "HEAD" : `refs/heads/${opts.branch}`], path);
   for (const ref of refs) {
     // 比べる ref だけを見る。別の remote ブランチ (origin/wip 等) に push してあるのは、入ったのではない
-    if ((await git(["rev-parse", ref], path)) === head) return { landed: true, how: `${ref} is at ${name}` };
+    if (ref.commit === head) return { landed: true, how: `${ref.name} is at ${name}` };
   }
 
   // 分岐点は 1 つ: 比べる ref との merge-base のうち一番新しいもの (他がすべてその祖先)。古い分岐点で比べると、
@@ -69,22 +76,26 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
       () => true,
       () => false,
     );
-  const bases = (await Promise.all(refs.map((ref) => git(["merge-base", head, ref], path).catch(() => "")))).filter((b) => b);
+  const bases = (await Promise.all(refs.map((ref) => git(["merge-base", head, ref.commit], path).catch(() => "")))).filter((b) => b);
   let base = "";
   for (const b of bases) if ((await Promise.all(bases.map((o) => isAncestor(o, b)))).every(Boolean)) base = b;
   if (!base) return { landed: false, how: "no single branch point with the compared refs", missing: [] };
 
+  // ref は commit。name は表示用
   const targets: { cwd: string; ref: string; name: string; base: string }[] = [];
   // 分岐点を含む ref とだけ比べる。含まない ref (develop から切ったときの origin/main) の base..ref は、その ref
   // 自身の分岐点からの履歴を全部含むので、backport や develop にだけあるファイルの削除が「入っている」に見える
-  for (const ref of refs) if (await isAncestor(base, ref)) targets.push({ cwd: path, ref, name: ref, base });
+  for (const ref of refs) if (await isAncestor(base, ref.commit)) targets.push({ cwd: path, ref: ref.commit, name: ref.name, base });
   if (mirror) {
     // mirror でも起点ブランチを見る (あれば)。repodir が mirror を通さず fetch していて分岐点を mirror が
     // 持っていなければ、mirror は見ない
-    const branch = baseBranch && (await gitAt(["rev-parse", "--verify", "--quiet", `refs/heads/${baseBranch}`], mirror.path).catch(() => "")) ? baseBranch : mirror.branch;
+    const inMirror = (b: string) => commitOf(`refs/heads/${b}`, (a) => gitAt(a, mirror.path));
+    const baseCommit = baseBranch ? await inMirror(baseBranch) : "";
+    const branch = baseBranch && baseCommit ? baseBranch : mirror.branch;
+    const commit = baseCommit || (await inMirror(mirror.branch));
     const has = await gitAt(["cat-file", "-e", `${base}^{commit}`], mirror.path).then(() => true, () => false);
-    if (has && (await isAncestor(base, branch, mirror.path))) {
-      targets.push({ cwd: mirror.path, ref: branch, name: `the mirror's ${branch}`, base });
+    if (has && commit && (await isAncestor(base, commit, mirror.path))) {
+      targets.push({ cwd: mirror.path, ref: commit, name: `the mirror's ${branch}`, base });
     }
   }
 
@@ -92,7 +103,7 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
     // git cherry は merge commit を見ない。merge が独自の変更を持ちうるので、merge を含むなら使わない
     if (await git(["rev-list", "--merges", "-1", `${t.base}..${head}`], path)) continue;
     const unique = lines(await git(["cherry", t.ref, head], path)).filter((l) => l.startsWith("+"));
-    if (unique.length === 0) return { landed: true, how: `every commit's patch is in ${t.ref}` };
+    if (unique.length === 0) return { landed: true, how: `every commit's patch is in ${t.name}` };
   }
 
   // -z: パスを引用符で囲ませない (core.quotePath)。--no-renames: 改名は消したパスと足したパスの 2 つとして見る。
@@ -121,14 +132,17 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
         continue;
       }
       // --find-object はその blob を消した (書き換えた) commit も拾う。変更後の側が手元と同じものだけを数える
-      // (raw の行は ":前mode 後mode 前blob 後blob 種類")。mode だけの変更は blob が分岐点と同じなので、これが無いと見誤る
+      // (raw は ":前mode 後mode 前blob 後blob 種類" とパスの組)。mode だけの変更は blob が分岐点と同じなので、これが無いと
+      // 見誤る。パスも比べる: f という名前のディレクトリの中も出る
       const [mode, blob] = entry.split(" ");
-      const raw = lines(
-        await gitAt(["log", `${t.base}..${t.ref}`, "--format=", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", `--find-object=${blob}`, "--", f], t.cwd),
+      const raw = await gitZ(
+        ["log", "-z", `${t.base}..${t.ref}`, "--format=", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", `--find-object=${blob}`, "--", f],
+        t.cwd,
+        t.cwd === mirror?.path,
       );
-      const seen = raw.some((l) => {
+      const seen = raw.some((l, i) => {
         const [, newMode, , newBlob] = l.split(" ");
-        return newMode === mode && newBlob === blob;
+        return i % 2 === 0 && newMode === mode && newBlob === blob && raw[i + 1] === f;
       });
       if (!seen) missing.push(f);
     }
