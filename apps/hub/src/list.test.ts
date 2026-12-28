@@ -142,6 +142,28 @@ describe("宣言状態の写し (session_state) の作り直し", () => {
     });
   });
 
+  test("表だけを消して目印が残った DB でも、写しを初めから作る (session_digest も)", () => {
+    withFile((path) => {
+      const a = openDb(path);
+      ingest(a, [ev({ session_id: "s", hook_event_name: "UserPromptSubmit", prompt: "asked" }), state("s", { label: "x" })]);
+      const before = listSessions(a, { limit: 10, nowMs: NOW });
+      a.$client.exec("DROP TABLE session_state; DROP TABLE session_digest");
+      a.$client.close();
+      const b = openDb(path);
+      expect(before[0]).toMatchObject({ state: { label: "x" }, digest: { firstPrompt: "asked" } });
+      expect(listSessions(b, { limit: 10, nowMs: NOW })).toEqual(before);
+      b.$client.close();
+    });
+  });
+
+  test("有限でない rev は 0 とみなし、後の印を締め出さない", () => {
+    const huge = { ...state("s", {}), payload: new TextEncoder().encode('{"session_id":"s","state":{"label":"huge"},"rev":1e400}') };
+    ingest(db, [seen("s"), huge]);
+    expect(labels(db)).toEqual({ s: "huge" });
+    ingest(db, [state("s", { label: "next" }, 1)]);
+    expect(labels(db)).toEqual({ s: "next" });
+  });
+
   test("この表を知らない版に戻して上げ直しても、その間の印を拾う。拾った後は読み直さない", () => {
     withFile((path) => {
       const a = openDb(path);

@@ -22,14 +22,14 @@ const META_KEY = /^[a-z0-9_][a-z0-9_.-]{0,127}$/;
 /** packages/core/src/session-state.ts の ROLE と同じ。合わない role は「無い」として持つ */
 const ROLE = /^[^\p{Cc}\u2028\u2029]*$/u;
 
-/** 読めない payload は null。rev が無いか数でなければ 0 */
+/** 読めない payload は null。rev が無いか有限の数でなければ 0 (1e400 は Infinity と読め、保存すると以後の印が全部負ける) */
 function parseState(payload: Uint8Array): { state: SessionState; rev: number } | null {
   try {
     const o = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)) as { state?: Record<string, unknown>; rev?: unknown };
     const s = o?.state;
     if (!s || typeof s !== "object" || Array.isArray(s)) return null;
     return {
-      rev: typeof o.rev === "number" ? o.rev : 0,
+      rev: typeof o.rev === "number" && Number.isFinite(o.rev) ? o.rev : 0,
       state: {
         archived: s.archived === true,
         label: typeof s.label === "string" ? s.label : "",

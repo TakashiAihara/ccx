@@ -6,7 +6,7 @@ import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 
 import { buildSessionDigest } from "../digest.ts";
 import { catchUpSessionState } from "../state.ts";
-import { moveToEnd, readMark } from "./mark.ts";
+import { moveToEnd, readMark, type Mark } from "./mark.ts";
 import * as schema from "./schema.ts";
 
 export type Db = BunSQLiteDatabase<typeof schema> & { $client: Database };
@@ -41,17 +41,19 @@ export function openDb(path: string): Db {
   // 数十秒) ロックを持つので、2 つ目の起動と他プロセスの書き込みは busy_timeout (5 秒) を過ぎると SQLITE_BUSY で落ちる
   db.transaction(
     (tx) => {
-      const hadSummary = sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_summary'").get() !== null;
+      // 写しの表だけを消した DB では、残った目印を信じると目印より前の分が二度と写らない。DDL が空の表を作る前に見ておく
+      const had = new Set((sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name));
+      const copiedTo = (table: string, mark: Mark) => (had.has(table) ? readMark(tx, mark) : null);
       for (const stmt of schema.ddl) tx.run(stmt);
-      const summarized = readMark(tx, "session_summary_mark");
-      if (!hadSummary || summarized === null) buildSessionSummary(tx);
+      const summarized = copiedTo("session_summary", "session_summary_mark");
+      if (summarized === null) buildSessionSummary(tx);
       else catchUpSessionSummary(sqlite, tx, summarized);
       moveToEnd(tx, "session_summary_mark");
-      const digested = readMark(tx, "session_digest_mark");
+      const digested = copiedTo("session_digest", "session_digest_mark");
       if (digested === null) buildSessionDigest(sqlite, tx);
       else for (const keys of keysAfter(sqlite, digested)) buildSessionDigest(sqlite, tx, keys);
       moveToEnd(tx, "session_digest_mark");
-      catchUpSessionState(sqlite, tx, readMark(tx, "session_state_mark") ?? 0);
+      catchUpSessionState(sqlite, tx, copiedTo("session_state", "session_state_mark") ?? 0);
       moveToEnd(tx, "session_state_mark");
     },
     { behavior: "immediate" },
