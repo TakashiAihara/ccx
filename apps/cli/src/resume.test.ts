@@ -420,6 +420,15 @@ test("runHerdr は stdout を持ったままの孫を待たずに返る", async 
   expect(Date.now() - t0).toBeLessThan(2000);
 });
 
+test("runHerdr の時間切れは、サーバーの名指しではなく固まった操作を言う", async () => {
+  const bin = join(home, "slow2");
+  await writeFile(bin, `#!/bin/sh\nexec sleep 5\n`);
+  await chmod(bin, 0o755);
+  const r = await runHerdr(["--session", "TakashiAihara.ccx", "workspace", "create"], 200, bin);
+  expect(r.timedOut).toBe(true);
+  expect(r.stderr).toBe("herdr workspace create did not answer within 200 ms");
+});
+
 test("runHerdr は起動できなければ code 127", async () => {
   const r = await runHerdr(["x"], 200, join(home, "no-such-herdr"));
   expect(r.code).toBe(127);
@@ -428,6 +437,86 @@ test("runHerdr は起動できなければ code 127", async () => {
 
 test("expandCommand は {session_id} を全部置き換える", () => {
   expect(expandCommand("a {session_id} b {session_id}", ID)).toBe(`a ${ID} b ${ID}`);
+});
+
+// --- repodir ごとの herdr サーバー (#379) ---
+
+const SESSIONS = (running: Record<string, boolean>) =>
+  ok({ sessions: Object.entries(running).map(([name, r]) => ({ name, default: name === "default", running: r })) });
+
+/** fakeHerdr に、session list の答えを足し、--session を外して記録する */
+function serverHerdr(list: HerdrResult, o: Parameters<typeof fakeHerdr>[0] = {}) {
+  const inner = fakeHerdr(o);
+  const servers: (string | undefined)[] = [];
+  const calls: Call[] = [];
+  const herdr: Herdr = async (args) => {
+    let server: string | undefined;
+    if (args[0] === "--session") [server, args] = [args[1], args.slice(2)];
+    servers.push(server);
+    calls.push(args);
+    if (args.join(" ") === "session list --json") return list;
+    return inner.herdr(args);
+  };
+  return { herdr, calls, servers };
+}
+
+async function inRepodir(): Promise<string> {
+  const dir = join(home, "repodirs", "github.com", "TakashiAihara", "ccx", "01KXDGS6PVE009");
+  await mkdir(join(dir, ".git"), { recursive: true });
+  await transcript(ID, dir);
+  return dir;
+}
+
+test("repodir のサーバーが動いていれば、そこで workspace を作り、以降の呼び出しも全部そこ", async () => {
+  const dir = await inRepodir();
+  const { herdr, calls, servers } = serverHerdr(SESSIONS({ default: true, "TakashiAihara.ccx": true }));
+
+  const r = await resumeSession({ ...base, sessionId: ID, home, herdr, root: join(home, "repodirs") });
+
+  expect(r).toEqual({ workspaceId: "wZZ", paneId: "wZZ:p1", cwd: dir, label: "01KXDGS6PVE009", server: "TakashiAihara.ccx" });
+  expect(calls[0]).toEqual(["session", "list", "--json"]);
+  expect(servers[0]).toBeUndefined();
+  expect(calls[1]![0]).toBe("workspace");
+  expect(servers.slice(1).every((s) => s === "TakashiAihara.ccx")).toBe(true);
+});
+
+test("repodir のサーバーが動いていなければ、今までどおり herdr に任せ、そのことを知らせる", async () => {
+  const dir = await inRepodir();
+  for (const list of [SESSIONS({ default: true, "TakashiAihara.ccx": false }), SESSIONS({ default: true }), { code: 2, stdout: "", stderr: "unknown command" }]) {
+    const { herdr, servers } = serverHerdr(list);
+    const told: string[] = [];
+    const r = await resumeSession({ ...base, sessionId: ID, home, herdr, root: join(home, "repodirs"), serverNotRunning: (s) => told.push(s) });
+    expect(r).toEqual({ workspaceId: "wZZ", paneId: "wZZ:p1", cwd: dir, label: "01KXDGS6PVE009" });
+    expect(servers.every((s) => s === undefined)).toBe(true);
+    // 一覧が読めなかったときは、動いていないとは言わない
+    expect(told).toEqual(list.code === 0 ? ["TakashiAihara.ccx"] : []);
+  }
+});
+
+test("repodir の外の cwd では、サーバーの一覧も見ない", async () => {
+  await transcript();
+  const { herdr, calls, servers } = serverHerdr(SESSIONS({ default: true }));
+  await resumeSession({ ...base, sessionId: ID, home, herdr, root: join(home, "repodirs") });
+  expect(calls[0]![0]).toBe("workspace");
+  expect(servers.every((s) => s === undefined)).toBe(true);
+});
+
+test("サーバーで作った workspace の答えが読めなければ、確かめ方にもそのサーバーを添える", async () => {
+  await inRepodir();
+  const { herdr } = serverHerdr(SESSIONS({ "TakashiAihara.ccx": true }), { create: ok({ result: {} }) });
+  const e = await failure(resumeSession({ ...base, sessionId: ID, home, herdr, root: join(home, "repodirs") }));
+  expect(e.exitCode).toBe(4);
+  expect(e.message).toContain("check herdr --session TakashiAihara.ccx workspace list");
+});
+
+test("サーバーで開いて上がらなければ、閉じ方にもそのサーバーを添える", async () => {
+  await inRepodir();
+  const { herdr } = serverHerdr(SESSIONS({ "TakashiAihara.ccx": true }), { agents: [""] });
+  const e = await failure(resumeSession({ ...base, sessionId: ID, home, herdr, root: join(home, "repodirs") }));
+  expect(e.exitCode).toBe(4);
+  expect(e.message).toContain("close it with: herdr --session TakashiAihara.ccx workspace close wZZ");
+  // workspace id はサーバーごとなので、後始末に使う created (--json の exit 4) にもサーバーを載せる
+  expect(e.created).toEqual({ workspaceId: "wZZ", paneId: "wZZ:p1", server: "TakashiAihara.ccx" });
 });
 
 // --- CLI の配線: 偽の herdr を PATH に置いて本物のコマンドを走らせる ---
@@ -570,3 +659,34 @@ test("paneClaudeConfigDir は既定の home と同じなら渡さない (末尾�
   expect(paneClaudeConfigDir("/root/.claude/", "/root/.claude")).toBeUndefined();
   expect(paneClaudeConfigDir("/acct/b", "/root/.claude")).toBe("/acct/b");
 });
+
+test("CLI: repodir のサーバーが動いていれば --session で開き、1 行にサーバーを添える", async () => {
+  const dir = join(home, "repodirs", "github.com", "TakashiAihara", "ccx", "01KXDGS6PVE009");
+  await mkdir(join(dir, ".git"), { recursive: true });
+  await transcript(ID, dir);
+  const log = join(home, "herdr.log");
+  const r = await cli(
+    [ID, "--wait", "0.05"],
+    `echo "$*" >> '${log}'; [ "$1" = --session ] && shift 2; case "$1 $2" in "session list") echo '{"sessions":[{"name":"TakashiAihara.ccx","running":true}]}';; "workspace create") echo '${CREATE_JSON}';; "pane get") echo '{"result":{"pane":{"agent":"claude"}}}';; *) echo '{}';; esac`,
+    { CCX_ROOT: join(home, "repodirs") },
+  );
+  expect(r.code).toBe(0);
+  expect(r.stdout).toBe(`opened wZZ pane=wZZ:p1 01KXDGS6PVE009 (${dir}) on herdr server TakashiAihara.ccx\n`);
+  const calls = (await Bun.file(log).text()).trim().split("\n");
+  expect(calls[0]).toBe("session list --json");
+  expect(calls.slice(1).every((c) => c.startsWith("--session TakashiAihara.ccx "))).toBe(true);
+}, 15_000);
+
+test("CLI: repodir のサーバーが動いていなければ stderr で知らせ、今までどおり開く", async () => {
+  const dir = join(home, "repodirs", "github.com", "TakashiAihara", "ccx", "01KXDGS6PVE009");
+  await mkdir(join(dir, ".git"), { recursive: true });
+  await transcript(ID, dir);
+  const r = await cli(
+    [ID, "--wait", "0.05"],
+    `case "$1 $2" in "session list") echo '{"sessions":[{"name":"default","running":true}]}';; "workspace create") echo '${CREATE_JSON}';; "pane get") echo '{"result":{"pane":{"agent":"claude"}}}';; *) echo '{}';; esac`,
+    { CCX_ROOT: join(home, "repodirs") },
+  );
+  expect(r.code).toBe(0);
+  expect(r.stdout).toBe(`opened wZZ pane=wZZ:p1 01KXDGS6PVE009 (${dir})\n`);
+  expect(r.stderr).toContain("herdr server TakashiAihara.ccx is not running");
+}, 15_000);

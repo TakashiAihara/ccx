@@ -41,12 +41,14 @@ import { toJson } from "@bufbuild/protobuf";
 import { ResumeRequestSchema, ResumeService, type ResumeRequest } from "@ccx/proto/ccx/v1/resume_pb.ts";
 
 import { centerTransport, NoCenterConfigured, unreachable } from "./fleet.ts";
+import { onServer, runningServers, serverForRepodir } from "./herdr-server.ts";
 import { resumeRemote, remoteWaitMs } from "./resume-remote.ts";
 
 export type HerdrResult = { code: number; stdout: string; stderr: string; timedOut?: boolean };
 export type Herdr = (args: string[]) => Promise<HerdrResult>;
 
-export type Created = { workspaceId: string; paneId: string };
+/** server は workspace を作った herdr サーバー。workspace id と pane id はサーバーごとなので、後始末にも要る */
+export type Created = { workspaceId: string; paneId: string; server?: string };
 
 /**
  * 開けなかった理由。exitCode はどこまで進んだか
@@ -93,6 +95,13 @@ export type ResumeOptions = {
   waitMs?: number;
   /** 待つあいだの間隔 (既定 1 秒) */
   pollMs?: number;
+  /**
+   * repodir の置き場所。cwd がその下の repodir なら、そのリポジトリの herdr サーバー (`<owner>.<repo>`、#379) が動いていれば
+   * そこで開く。無ければ今までどおり herdr に任せる
+   */
+  root?: string;
+  /** repodir のサーバー名は決まったが、そのサーバーが動いていなかったとき、その名前で呼ばれる */
+  serverNotRunning?: (server: string) => void;
 };
 
 export type ResumeResult = Created & { cwd: string; label: string };
@@ -130,7 +139,23 @@ function labelFor(cwd: string, declared: string): string {
   return text ? `${dir}｜${text}` : dir;
 }
 
-const closeHint = (c: Created) => `close it with: herdr workspace close ${c.workspaceId}`;
+const closeHint = (c: Created) => `close it with: herdr ${onServer(c.server, ["workspace", "close", c.workspaceId]).join(" ")}`;
+
+/**
+ * cwd の repodir のサーバーが動いていればその名前。動いていない (立ち上げはしない)、一覧が読めない、repodir でない、のときは
+ * undefined で、今までどおり herdr に任せる
+ */
+async function serverFor(o: ResumeOptions, cwd: string): Promise<string | undefined> {
+  if (!o.root) return undefined;
+  const name = serverForRepodir(cwd, o.root);
+  if (!name) return undefined;
+  const listed = await o.herdr(["session", "list", "--json"]);
+  const running = listed.code === 0 ? runningServers(listed.stdout) : null;
+  if (running?.has(name)) return name;
+  // 一覧が読めなかった (session list の無い herdr など) ときは、動いていないとは言えないので知らせない
+  if (running) o.serverNotRunning?.(name);
+  return undefined;
+}
 
 export async function resumeSession(o: ResumeOptions): Promise<ResumeResult> {
   const waitMs = o.waitMs ?? 40_000;
@@ -167,31 +192,35 @@ export async function resumeSession(o: ResumeOptions): Promise<ResumeResult> {
     throw new ResumeError(`${id} ran in ${cwd}, which is no longer a directory here`, 1);
   }
   const label = labelFor(cwd, declared.label);
+  const server = await serverFor(o, cwd);
+  const herdr: Herdr = (args) => o.herdr(onServer(server, args));
 
   // 別の Claude home の session は、pane の claude も同じ home で開かないと transcript が見つからない
   const env = o.claudeConfigDir ? ["--env", `CLAUDE_CONFIG_DIR=${o.claudeConfigDir}`] : [];
-  const createdRes = await o.herdr(["workspace", "create", "--cwd", cwd, "--label", label, ...env, "--no-focus"]);
+  const createdRes = await herdr(["workspace", "create", "--cwd", cwd, "--label", label, ...env, "--no-focus"]);
+  const listHint = `check herdr ${onServer(server, ["workspace", "list"]).join(" ")}`;
   if (createdRes.timedOut) {
-    throw new ResumeError(`herdr workspace create did not answer in time; a workspace may have been created (check herdr workspace list)`, 4);
+    throw new ResumeError(`herdr workspace create did not answer in time; a workspace may have been created (${listHint})`, 4);
   }
-  if (createdRes.code !== 0) throw new ResumeError(`herdr workspace create failed: ${said(createdRes)}`, 1);
+  const on = server ? ` on herdr server ${server}` : "";
+  if (createdRes.code !== 0) throw new ResumeError(`herdr workspace create${on} failed: ${said(createdRes)}`, 1);
   const workspaceId = dig(createdRes.stdout, "result", "workspace", "workspace_id");
   const paneId = dig(createdRes.stdout, "result", "root_pane", "pane_id");
   if (!workspaceId || !paneId) {
     // create は成功したと言っているので、workspace は在ると見る
     throw new ResumeError(
-      `herdr workspace create succeeded but its answer has no workspace id and pane id, so a workspace is likely left (check herdr workspace list): ${said(createdRes)}`,
+      `herdr workspace create succeeded but its answer has no workspace id and pane id, so a workspace is likely left (${listHint}): ${said(createdRes)}`,
       4,
     );
   }
-  const created = { workspaceId, paneId };
+  const created: Created = { workspaceId, paneId, ...(server ? { server } : {}) };
 
   // 1 引数で渡す。herdr に shell と同じ分解をさせないぶん、コマンドの中の記号の意味は
   // 利用者が書いたままになる
   const command = expandCommand(o.command, id);
-  const ran = await o.herdr(["pane", "run", paneId, command]);
+  const ran = await herdr(["pane", "run", paneId, command]);
   if (ran.code !== 0) {
-    throw new ResumeError(`workspace ${workspaceId} was created, but herdr pane run failed: ${said(ran)}\n${closeHint(created)}`, 4, created);
+    throw new ResumeError(`workspace ${workspaceId} was created${on}, but herdr pane run failed: ${said(ran)}\n${closeHint(created)}`, 4, created);
   }
 
   // 見えた瞬間ではなく、途切れずに stableMs 見え続けたら上がったとみなす (STABLE_MS)。
@@ -200,7 +229,7 @@ export async function resumeSession(o: ResumeOptions): Promise<ResumeResult> {
   let seen = 0;
   let since = 0;
   for (;;) {
-    const got = await o.herdr(["pane", "get", paneId]);
+    const got = await herdr(["pane", "get", paneId]);
     // 答えられなかった回は「上がっていない」とは数えない。見えていた並びを切らず、増やしもしない
     if (got.code === 0) {
       const up = dig(got.stdout, "result", "pane", "agent") === agent;
@@ -214,11 +243,11 @@ export async function resumeSession(o: ResumeOptions): Promise<ResumeResult> {
     await sleep(pollMs);
   }
 
-  const shown = await o.herdr(["pane", "read", paneId, "--source", "visible"]);
+  const shown = await herdr(["pane", "read", paneId, "--source", "visible"]);
   const visible = shown.code === 0 ? lastLines(shown.stdout, 20) : "";
   throw new ResumeError(
     [
-      `workspace ${workspaceId} was created and ${command} was run in ${paneId}, but the pane did not keep reporting agent=${agent} for ${stableMs} ms within the ${waitMs} ms wait`,
+      `workspace ${workspaceId} was created${on} and ${command} was run in ${paneId}, but the pane did not keep reporting agent=${agent} for ${stableMs} ms within the ${waitMs} ms wait`,
       shown.code === 0 ? (visible ? `what the pane shows:\n${visible}` : "") : `the pane could not be read: ${said(shown)}`,
       closeHint(created),
     ]
@@ -257,7 +286,9 @@ export async function runHerdr(args: string[], timeoutMs = HERDR_TIMEOUT_MS, bin
       proc.kill("SIGKILL");
       void (proc.stdout as ReadableStream).cancel().catch(() => {});
       void (proc.stderr as ReadableStream).cancel().catch(() => {});
-      resolve({ code: 137, stdout: "", stderr: `herdr ${args.slice(0, 2).join(" ")} did not answer within ${timeoutMs} ms`, timedOut: true });
+      // 先頭の --session <name> ではなく、固まった操作 (workspace create など) を言う
+      const op = args[0] === "--session" ? args.slice(2, 4) : args.slice(0, 2);
+      resolve({ code: 137, stdout: "", stderr: `herdr ${op.join(" ")} did not answer within ${timeoutMs} ms`, timedOut: true });
     }, timeoutMs);
   });
   const done = Promise.all([
@@ -368,11 +399,13 @@ export function registerResume(session: Command): void {
           herdr: (args) => runHerdr(args),
           agent: cfg.resume.agent,
           claudeConfigDir: paneClaudeConfigDir(process.env.CLAUDE_CONFIG_DIR),
+          root: cfg.root,
+          serverNotRunning: (name) => console.error(`ccx: herdr server ${name} is not running; opening on herdr's own choice (start it with: herdr session attach ${name})`),
           force: Boolean(o.force),
           waitMs: o.wait,
         });
         if (o.json) console.log(JSON.stringify(r, null, 2));
-        else console.log(`opened ${r.workspaceId} pane=${r.paneId} ${r.label} (${r.cwd})`);
+        else console.log(`opened ${r.workspaceId} pane=${r.paneId} ${r.label} (${r.cwd})${r.server ? ` on herdr server ${r.server}` : ""}`);
       } catch (e) {
         if (!(e instanceof ResumeError)) {
           // 他のコマンドと同じく index.ts が stderr と exit code を受け持つ。--json の読み手には失敗の形だけを渡す

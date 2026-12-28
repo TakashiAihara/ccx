@@ -133,10 +133,41 @@ type fakeHerdr struct {
 	// befores, if set, replaces before: each history read before typing takes the
 	// next, staying on the last; "ERR" fails that read.
 	befores []string
+	// sessions is what `session list --json` returns; empty fails it, as a herdr
+	// without the command would, and every call then goes without --session.
+	sessions string
+	// on is the server the pane w2:p1 is on, and other the pane list of every
+	// other server ("ERR" fails it). Calls name their server with --session.
+	on, other string
+	servers   []string
+	// mu: find asks the servers' pane lists at once.
+	mu sync.Mutex
 }
 
 func (f *fakeHerdr) run(_ context.Context, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	server := ""
+	if len(args) > 1 && args[0] == "--session" {
+		server, args = args[1], args[2:]
+	}
+	f.servers = append(f.servers, server)
 	f.calls = append(f.calls, args)
+	if strings.Join(args, " ") == "session list --json" {
+		if f.sessions == "" {
+			return nil, errors.New("herdr session: exit status 2: unknown command")
+		}
+		return []byte(f.sessions), nil
+	}
+	if server != f.on {
+		if strings.Join(args, " ") != "pane list" {
+			return nil, errors.New("herdr " + strings.Join(args, " ") + " on server " + server + ", not " + f.on)
+		}
+		if f.other == "ERR" {
+			return nil, errors.New("herdr pane: exit status 1: server_not_running")
+		}
+		return []byte(cmp.Or(f.other, `{"result":{"panes":[]}}`)), nil
+	}
 	next := func(s *[]string) string {
 		v := (*s)[0]
 		if len(*s) > 1 {
@@ -747,7 +778,7 @@ func TestASessionThatLeftThePaneIsNotTypedInto(t *testing.T) {
 	moved := strings.Replace(devinPanes, `{"pane_id":"w2:p1","agent":"devin","agent_status":"idle","agent_session":{"value":"excited-giraffe"}}`, `{"pane_id":"w9:p1","agent":"devin","agent_status":"idle","agent_session":{"value":"excited-giraffe"}}`, 1)
 	f := &fakeHerdr{panes: devinPanes, panesAfter: moved, screens: []string{emptyBox}}
 	_, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
-	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "moved from pane w2:p1 to w9:p1") || f.prompted() != nil || !notTyped(err) {
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "moved from pane w2:p1 to pane w9:p1") || f.prompted() != nil || !notTyped(err) {
 		t.Fatalf("err = %v, typed %v", err, f.prompted() != nil)
 	}
 	gone := &fakeHerdr{panes: devinPanes, panesAfter: `{"result":{"panes":[]}}`, screens: []string{emptyBox}}
@@ -1050,7 +1081,7 @@ func TestConfigPathComesFromThePanesDevin(t *testing.T) {
 		{"a relative path with no cwd before one with a cwd", `{"result":{"process_info":{"foreground_processes":[{"argv":["devin","--config","a.json"]},{"argv":["devin","--config","b.json"],"cwd":"/w"}]}}}`, "/w/b.json"},
 	} {
 		f := &fakeHerdr{proc: tc.proc}
-		got, err := newDevin(f).configPath(context.Background(), "w2:p1")
+		got, err := newDevin(f).configPath(context.Background(), pane{ID: "w2:p1"})
 		if err != nil || got != tc.want {
 			t.Errorf("%s: got %q, %v; want %q", tc.name, got, err, tc.want)
 		}
@@ -1061,12 +1092,12 @@ func TestConfigPathComesFromThePanesDevin(t *testing.T) {
 		{"relative --config with no cwd", `{"result":{"process_info":{"foreground_processes":[{"argv":["devin","--config","d.json"]}]}}}`, "no cwd"},
 		{"the first of several with no cwd", `{"result":{"process_info":{"foreground_processes":[{"argv":["devin","--config","first.json"]},{"argv":["devin","--config","second.json"]}]}}}`, `"first.json"`},
 	} {
-		if _, err := newDevin(&fakeHerdr{proc: tc.proc}).configPath(context.Background(), "w2:p1"); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := newDevin(&fakeHerdr{proc: tc.proc}).configPath(context.Background(), pane{ID: "w2:p1"}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v", tc.name, err)
 		}
 	}
 	// A failed herdr call says which call failed.
-	if _, err := newDevin(&fakeHerdr{procErr: errors.New("herdr pane: exit status 1")}).configPath(context.Background(), "w2:p1"); err == nil || !strings.Contains(err.Error(), "herdr pane process-info: herdr pane") {
+	if _, err := newDevin(&fakeHerdr{procErr: errors.New("herdr pane: exit status 1")}).configPath(context.Background(), pane{ID: "w2:p1"}); err == nil || !strings.Contains(err.Error(), "herdr pane process-info: herdr pane") {
 		t.Errorf("failed herdr: err = %v", err)
 	}
 }
@@ -1133,5 +1164,274 @@ func TestABoxTypedIntoWhileTheKeymapIsReadSendsNothing(t *testing.T) {
 	_, err := send(d, req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "has text in its input box") || f.prompted() != nil {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// sessionsOf is `herdr session list --json` (herdr 0.9.5) with each name running
+// unless it ends in "!".
+func sessionsOf(names ...string) string {
+	var out []string
+	for _, n := range names {
+		running := !strings.HasSuffix(n, "!")
+		n = strings.TrimSuffix(n, "!")
+		out = append(out, fmt.Sprintf(`{"name":%q,"default":%t,"running":%t,"socket_path":"/s/%s","session_dir":"/d/%s"}`, n, n == "default", running, n, n))
+	}
+	return `{"sessions":[` + strings.Join(out, ",") + `]}`
+}
+
+func TestATargetOnAnotherServerIsSentOnThatServer(t *testing.T) {
+	f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, history: "❭ ccx: claude-a1b2c3d4: review 3", status: []string{"idle", "working"},
+		sessions: sessionsOf("default", "TakashiAihara.ccx", "TakashiAihara.fuda!"), on: "TakashiAihara.ccx"}
+	got, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if err != nil || len(got) != 2 || got[0].GetDetail() != "pane w2:p1 (herdr server TakashiAihara.ccx)" {
+		t.Fatalf("acks %v err %v", got, err)
+	}
+	// Every call on the pane names its server; a server that is not running is not asked.
+	for i, c := range f.calls {
+		cmd := strings.Join(c, " ")
+		switch {
+		case cmd == "session list --json":
+			if f.servers[i] != "" {
+				t.Errorf("session list on %q", f.servers[i])
+			}
+		case f.servers[i] == "TakashiAihara.fuda" || f.servers[i] == "":
+			t.Errorf("%s on %q", cmd, f.servers[i])
+		case cmd != "pane list" && f.servers[i] != "TakashiAihara.ccx":
+			t.Errorf("%s on %q, not the pane's server", cmd, f.servers[i])
+		}
+	}
+	if f.prompted() == nil {
+		t.Fatal("not typed")
+	}
+}
+
+func TestOnlyTheDefaultServerKeepsTheOldDetail(t *testing.T) {
+	f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, history: "❭ ccx: claude-a1b2c3d4: review 3", status: []string{"idle", "working"},
+		sessions: sessionsOf("default"), on: "default"}
+	got, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if err != nil || len(got) != 2 || got[0].GetDetail() != "pane w2:p1" {
+		t.Fatalf("acks %v err %v", got, err)
+	}
+}
+
+func TestServersThatCannotBeListedLeaveHerdrsOwnChoice(t *testing.T) {
+	for name, sessions := range map[string]string{"no session list": "", "none running": sessionsOf("default!"), "not JSON": "nope"} {
+		f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, history: "❭ ccx: claude-a1b2c3d4: review 3", status: []string{"idle", "working"}, sessions: sessions}
+		if _, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		for i, s := range f.servers {
+			if s != "" {
+				t.Errorf("%s: %s on %q", name, strings.Join(f.calls[i], " "), s)
+			}
+		}
+	}
+}
+
+func TestTheSameTargetOnTwoServersIsRefused(t *testing.T) {
+	f := &fakeHerdr{panes: devinPanes, other: devinPanes, screens: []string{emptyBox}, sessions: sessionsOf("default", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	_, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "2 herdr panes") || !strings.Contains(err.Error(), "herdr server TakashiAihara.ccx") || f.prompted() != nil || !notTyped(err) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAServerThatDoesNotAnswer(t *testing.T) {
+	// The target is found on another server: it is sent.
+	f := &fakeHerdr{panes: devinPanes, other: "ERR", screens: []string{emptyBox}, history: "❭ ccx: claude-a1b2c3d4: review 3", status: []string{"idle", "working"},
+		sessions: sessionsOf("default", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	if _, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT)); err != nil {
+		t.Fatalf("found elsewhere: %v", err)
+	}
+	// Found nowhere: the target may be on the one that did not answer, so not not-found.
+	g := &fakeHerdr{panes: `{"result":{"panes":[]}}`, other: "ERR", screens: []string{emptyBox}, sessions: sessionsOf("default", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	_, err := send(newDevin(g), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if connect.CodeOf(err) != connect.CodeUnavailable || !strings.Contains(err.Error(), "herdr server default") || !notTyped(err) {
+		t.Fatalf("found nowhere: err = %v", err)
+	}
+	// Found nowhere, every server answered: not found, naming where it looked.
+	h := &fakeHerdr{panes: `{"result":{"panes":[]}}`, screens: []string{emptyBox}, sessions: sessionsOf("default", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	_, err = send(newDevin(h), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if connect.CodeOf(err) != connect.CodeNotFound || !strings.Contains(err.Error(), "on herdr servers default, TakashiAihara.ccx") {
+		t.Fatalf("not found: err = %v", err)
+	}
+}
+
+func TestAPaneThatMovedServerIsNotTypedInto(t *testing.T) {
+	f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, sessions: sessionsOf("default", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	d := newDevin(f)
+	inner := d.Herdr
+	var mu sync.Mutex
+	lists := 0
+	d.Herdr = func(ctx context.Context, args ...string) ([]byte, error) {
+		// On the second look the same pane id shows on default instead.
+		mu.Lock()
+		if strings.Join(args, " ") == "session list --json" {
+			lists++
+		}
+		second := lists > 1
+		mu.Unlock()
+		switch strings.Join(args, " ") {
+		case "--session default pane list":
+			if second {
+				return []byte(devinPanes), nil
+			}
+		case "--session TakashiAihara.ccx pane list":
+			if second {
+				return []byte(`{"result":{"panes":[]}}`), nil
+			}
+		}
+		return inner(ctx, args...)
+	}
+	_, err := send(d, req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "moved from pane w2:p1 (herdr server TakashiAihara.ccx) to pane w2:p1") || f.prompted() != nil {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSubcommandSkipsTheServer(t *testing.T) {
+	if got := subcommand([]string{"--session", "a.b", "pane", "list"}); got != "pane" {
+		t.Errorf("got %q", got)
+	}
+	if got := subcommand([]string{"agent", "read"}); got != "agent" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestValidServerIsHerdrsRule(t *testing.T) {
+	for name, want := range map[string]bool{
+		"TakashiAihara.ccx": true, "a_b-c.d": true, strings.Repeat("a", 64): true,
+		"": false, ".": false, "..": false, "a/b": false, "a b": false, "--x": true, strings.Repeat("a", 65): false, "ä": false,
+	} {
+		if got := ValidServer(name); got != want {
+			t.Errorf("ValidServer(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestAListThatFailsOnceIsNotAMove(t *testing.T) {
+	// The first find lists default by name, the second cannot list the servers: the same pane, not a move.
+	f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, history: "❭ ccx: claude-a1b2c3d4: review 3", status: []string{"idle", "working"}}
+	d := newDevin(f)
+	inner := d.Herdr
+	listedSessions := 0
+	d.Herdr = func(ctx context.Context, args ...string) ([]byte, error) {
+		switch strings.Join(args, " ") {
+		case "session list --json":
+			if listedSessions++; listedSessions == 1 {
+				return []byte(sessionsOf("default")), nil
+			}
+			return nil, errors.New("herdr session: exit status 1")
+		}
+		if len(args) > 1 && args[0] == "--session" && args[1] == "default" {
+			args = args[2:]
+		}
+		return inner(ctx, args...)
+	}
+	if _, err := send(d, req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT)); err != nil {
+		t.Fatal(err)
+	}
+	if !sameServer("", "default") || sameServer("", "TakashiAihara.ccx") {
+		t.Error("sameServer")
+	}
+}
+
+func TestAWorkingDevinOnAnotherServerIsSentOnThatServer(t *testing.T) {
+	// The working path's own calls (pane process-info, the recount, send-keys) go to the pane's server too:
+	// the fake fails any call on the pane made elsewhere.
+	f := &fakeHerdr{panes: panesWith("working"), screens: []string{emptyBox, queuedScreen(t)}, history: "❭ " + queuedHeader, status: []string{"working"}, hold: true,
+		sessions: sessionsOf("default", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	d := newDevin(f)
+	d.Keymap = enterQueues
+	got, err := send(d, req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if err != nil || len(got) != 1 || got[0].Detail != "pane w2:p1 (herdr server TakashiAihara.ccx); was working, its queue was sent on now" || strings.Join(f.keys, " ") != "ctrl+enter" {
+		t.Fatalf("events = %v, err = %v, keys = %v", got, err, f.keys)
+	}
+	seen := map[string]bool{}
+	for i, c := range f.calls {
+		if f.servers[i] == "TakashiAihara.ccx" {
+			seen[strings.Join(c[:2], " ")] = true
+		}
+	}
+	for _, want := range []string{"pane process-info", "pane send-keys", "agent read", "agent prompt"} {
+		if !seen[want] {
+			t.Errorf("%s was not asked on the pane's server", want)
+		}
+	}
+}
+
+func TestNotFoundSaysWhenTheServersCouldNotBeListed(t *testing.T) {
+	f := &fakeHerdr{panes: `{"result":{"panes":[]}}`, screens: []string{emptyBox}}
+	_, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if connect.CodeOf(err) != connect.CodeNotFound || !strings.Contains(err.Error(), "herdr did not list its servers") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, unread := range []string{"{}", `{"sessions":null}`} {
+		u := &fakeHerdr{panes: `{"result":{"panes":[]}}`, screens: []string{emptyBox}, sessions: unread}
+		if _, err := send(newDevin(u), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT)); !strings.Contains(fmt.Sprint(err), "herdr did not list its servers") {
+			t.Errorf("%s: err = %v", unread, err)
+		}
+	}
+	if got := unlisted(false, "TakashiAihara.ccx"); !strings.Contains(got, "only herdr server TakashiAihara.ccx, where it was found before") {
+		t.Errorf("unlisted with a known server: %q", got)
+	}
+	g := &fakeHerdr{panes: `{"result":{"panes":[]}}`, screens: []string{emptyBox}, sessions: sessionsOf("default"), on: "default"}
+	_, err = send(newDevin(g), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if connect.CodeOf(err) != connect.CodeNotFound || strings.Contains(err.Error(), "did not list") {
+		t.Fatalf("listed: err = %v", err)
+	}
+}
+
+func TestAfterTypingTheErrorNamesTheServer(t *testing.T) {
+	f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, prompt: errors.New("herdr agent: exit status 1: agent_blocked"),
+		sessions: sessionsOf("TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	_, err := send(newDevin(f), req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT))
+	if err == nil || !strings.Contains(err.Error(), "pane w2:p1 (herdr server TakashiAihara.ccx)") || !strings.Contains(err.Error(), "agent_blocked") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTheRecheckKeepsLookingOnTheServerItFoundTheTargetOn(t *testing.T) {
+	// The second find cannot list the servers: it looks on the pane's server, not on herdr's own choice alone.
+	f := &fakeHerdr{panes: devinPanes, screens: []string{emptyBox}, history: "❭ ccx: claude-a1b2c3d4: review 3", status: []string{"idle", "working"},
+		sessions: sessionsOf("default", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	d := newDevin(f)
+	inner := d.Herdr
+	var mu sync.Mutex
+	lists := 0
+	d.Herdr = func(ctx context.Context, args ...string) ([]byte, error) {
+		if strings.Join(args, " ") == "session list --json" {
+			mu.Lock()
+			lists++
+			n := lists
+			mu.Unlock()
+			if n > 1 {
+				return nil, errors.New("herdr session: exit status 1")
+			}
+		}
+		return inner(ctx, args...)
+	}
+	if got, err := send(d, req(ccxv1.DeliveryMode_DELIVERY_MODE_URGENT)); err != nil || got[0].GetDetail() != "pane w2:p1 (herdr server TakashiAihara.ccx)" {
+		t.Fatalf("acks %v err %v", got, err)
+	}
+}
+
+func TestTheServersAreAskedAtOnce(t *testing.T) {
+	// Two servers that each take 200ms to list cost one wait, not two.
+	f := &fakeHerdr{panes: devinPanes, sessions: sessionsOf("a.one", "a.two", "TakashiAihara.ccx"), on: "TakashiAihara.ccx"}
+	d := newDevin(f)
+	inner := d.Herdr
+	d.Herdr = func(ctx context.Context, args ...string) ([]byte, error) {
+		if len(args) > 3 && args[0] == "--session" && args[1] != "TakashiAihara.ccx" && args[2] == "pane" {
+			time.Sleep(200 * time.Millisecond)
+		}
+		return inner(ctx, args...)
+	}
+	t0 := time.Now()
+	if _, err := d.find(context.Background(), "excited-giraffe", ""); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(t0); took >= 380*time.Millisecond {
+		t.Fatalf("find took %s", took)
 	}
 }
