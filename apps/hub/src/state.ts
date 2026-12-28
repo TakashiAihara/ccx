@@ -68,12 +68,13 @@ export function putState(tx: Pick<Db, "run">, e: { machine: string; user: string
 }
 
 /**
- * rowid が after より後の宣言状態を、届いた順に写す。0 なら全部。同じ event を 2 度写しても結果は変わらないので、
+ * rowid が after より後の宣言状態を、届いた順に写す。null なら今ある写しを捨てて初めから。同じ event を 2 度写しても結果は変わらないので、
  * 目印より後に自分で写した分が混ざっていてもよい
  */
-export function catchUpSessionState(sqlite: Database, tx: Pick<Db, "run">, after: number): void {
+export function catchUpSessionState(sqlite: Database, tx: Pick<Db, "run">, after: number | null): void {
+  if (after === null) tx.run(sql`DELETE FROM session_state`);
   const rows = sqlite
-    .prepare(`SELECT machine, os_user, session_id, payload FROM events WHERE producer = ${Producer.CCX_SESSION_STATE} AND rowid > ? ORDER BY rowid`)
-    .iterate(after) as Iterable<{ machine: string; os_user: string; session_id: string; payload: Uint8Array }>;
+    .prepare(`SELECT machine, os_user, session_id, payload FROM events WHERE producer = ${Producer.CCX_SESSION_STATE} AND session_id != '' AND rowid > ? ORDER BY rowid`)
+    .iterate(after ?? 0) as Iterable<{ machine: string; os_user: string; session_id: string; payload: Uint8Array }>;
   for (const r of rows) putState(tx, { machine: r.machine, user: r.os_user, sessionId: r.session_id, payload: r.payload });
 }

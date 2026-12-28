@@ -53,7 +53,7 @@ export function openDb(path: string): Db {
       if (digested === null) buildSessionDigest(sqlite, tx);
       else for (const keys of keysAfter(sqlite, digested)) buildSessionDigest(sqlite, tx, keys);
       moveToEnd(tx, "session_digest_mark");
-      catchUpSessionState(sqlite, tx, copiedTo("session_state", "session_state_mark") ?? 0);
+      catchUpSessionState(sqlite, tx, copiedTo("session_state", "session_state_mark"));
       moveToEnd(tx, "session_state_mark");
     },
     { behavior: "immediate" },

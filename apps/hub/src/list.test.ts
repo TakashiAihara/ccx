@@ -156,6 +156,20 @@ describe("宣言状態の写し (session_state) の作り直し", () => {
     });
   });
 
+  test("目印だけを消すと、events から導けない行を残さずに作り直す", () => {
+    withFile((path) => {
+      const a = openDb(path);
+      // session_id の無い印は ingest が写さない。作り直しも同じ
+      ingest(a, [seen("s"), state("s", { label: "x" }), ev({ state: { label: "nobody" } }, { producer: 2 })]);
+      const copy = (d: Db) => d.$client.query("SELECT session_id, label FROM session_state ORDER BY session_id").all();
+      a.$client.exec("INSERT INTO session_state SELECT machine, os_user, 'ghost', rev, archived, label, task, role, metadata FROM session_state; UPDATE session_state SET rev = 99, label = 'stale'; DELETE FROM session_state_mark");
+      a.$client.close();
+      const b = openDb(path);
+      expect(copy(b)).toEqual([{ session_id: "s", label: "x" }]);
+      b.$client.close();
+    });
+  });
+
   test("有限でない rev は 0 とみなし、後の印を締め出さない", () => {
     const huge = { ...state("s", {}), payload: new TextEncoder().encode('{"session_id":"s","state":{"label":"huge"},"rev":1e400}') };
     ingest(db, [seen("s"), huge]);
