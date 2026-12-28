@@ -153,6 +153,7 @@ func (s *Server) sessionState(sid, asked string) (*ccxv1.SessionState, *ccxv1.He
 		h.Enabled, h.Listening, h.Wanted, h.Registered, h.Sent = true, hb.Listening, hb.Wanted, hb.Registered, uint32(hb.Sent)
 		h.NextAt, h.LastSentAt = ts(hb.Next), ts(hb.LastSent)
 		h.IdleReason, h.BeatsSinceReal = hb.IdleReason, uint32(hb.BeatsSinceReal)
+		h.LastBeatAt, h.CacheTtl = ts(hb.LastBeat), hb.CacheTTL
 	}
 	return declared, h, nil
 }
