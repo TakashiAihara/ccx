@@ -30,6 +30,8 @@ export const SESSION_IDLE_MS = 15 * 60 * 1000;
 /** どの remote ref にも無い commit を持つローカルブランチ */
 export type UnpushedBranch = {
   branch: string;
+  /** ブランチの先の commit。landed がどの中身への答えかを示す */
+  tip: string;
   commits: number;
   /** 中身が上流に入っているか (#220)。走査では見ない (高い) ので無い。gc.ts の checkBranches が入れる */
   landed?: Landed;
@@ -149,13 +151,14 @@ async function unpushedBranches(path: string, skip: string | null): Promise<Unpu
   if (!(await git(["rev-list", "-1", "--branches", "--not", "--remotes"], path))) return [];
 
   // refname:short は同名の tag があると heads/x になるので、全体を取って自分で削る
-  const refs = (await git(["for-each-ref", "--format=%(refname)", "refs/heads"], path)).split("\n").filter(Boolean);
+  const refs = (await git(["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], path)).split("\n").filter(Boolean);
   const out: UnpushedBranch[] = [];
-  for (const ref of refs) {
-    const branch = ref.slice("refs/heads/".length);
+  for (const line of refs) {
+    const tip = line.slice(0, line.indexOf(" "));
+    const branch = line.slice(tip.length + " refs/heads/".length);
     if (branch === skip) continue;
-    const commits = Number(await git(["rev-list", "--count", ref, "--not", "--remotes"], path));
-    if (commits > 0) out.push({ branch, commits });
+    const commits = Number(await git(["rev-list", "--count", tip, "--not", "--remotes"], path));
+    if (commits > 0) out.push({ branch, tip, commits });
   }
   return out;
 }
@@ -224,6 +227,18 @@ async function readOne(
     // /proc の cwd は実パス。root が symlink を通っていても一致させる
     processes: procs.filter((p) => p.cwd === real || p.cwd.startsWith(`${real}/`)).map(({ pid, command }) => ({ pid, command })),
   };
+}
+
+/**
+ * 1 つの repodir を読み直す。走査から削除までの間に起きたことを拾うため。
+ * 上流に入ったという答え (landed) は、ブランチの先が動いていなければ引き継ぐ (中身が同じなので変わらない)
+ */
+export async function rereadRepodir(info: RepodirInfo): Promise<RepodirInfo> {
+  const now = await readOne(info.path, info.spec, info.dirId, SESSION_IDLE_MS, defaultClaudeHomes(), await cwdProcesses());
+  for (const b of now.git.unpushedBranches ?? []) {
+    b.landed = info.git.unpushedBranches?.find((o) => o.branch === b.branch && o.tip === b.tip)?.landed;
+  }
+  return now;
 }
 
 async function subdirs(dir: string): Promise<string[]> {

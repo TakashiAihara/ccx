@@ -209,8 +209,9 @@ repodir
     }
   });
 
-const landedNote = (l: Landed) =>
-  l.landed ? `content found upstream: ${l.how}` : `not landed: ${l.how}${l.missing.length ? `; ${l.missing.join(", ")}` : ""}`;
+const landedNote = (branch: string, l: Landed) =>
+  `${branch}: ` +
+  (l.landed ? `content found upstream: ${l.how}` : `not landed: ${l.how}${l.missing.length ? `; ${l.missing.join(", ")}` : ""}`);
 
 repodir
   .command("gc")
@@ -247,9 +248,9 @@ repodir
 
     for (const c of p.keep) {
       const l = landed.get(c.info.dirId);
-      const notes = l ? [landedNote(l)] : [];
+      const notes = l ? [landedNote(c.info.git.branch ?? "HEAD", l)] : [];
       // 他のブランチは、残す理由になったもの (入っていないもの) だけ添える
-      for (const b of c.info.git.unpushedBranches ?? []) if (b.landed && !b.landed.landed) notes.push(`${b.branch} ${landedNote(b.landed)}`);
+      for (const b of c.info.git.unpushedBranches ?? []) if (b.landed && !b.landed.landed) notes.push(landedNote(b.branch, b.landed));
       console.error(`keep    ${c.info.dirId}  ${c.blockers.join("; ")}${notes.map((n) => ` (${n})`).join("")}`);
     }
     for (const c of p.remove) {
@@ -266,6 +267,9 @@ repodir
     }
 
     const removed = await reclaim(p.remove);
+    for (const c of p.remove) {
+      if (!removed.includes(c.info.path)) console.error(`keep    ${c.info.dirId}  work or a session appeared after it was checked`);
+    }
     console.error(`\nremoved ${removed.length} repodir(s)`);
     for (const path of removed) console.log(path);
   });

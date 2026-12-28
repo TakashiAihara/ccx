@@ -5,7 +5,7 @@
  * 「未 push」に見える。forge に頼らず git だけで次の順に確かめる:
  *   1. 比べる remote ref (origin/HEAD と起点ブランチ) の先が、調べる commit (HEAD か、指定したブランチの先) そのもの
  *   2. 比べる ref に対して、patch が欠けている commit が無い (git cherry)
- *   3. 未 push の commit が触った各ファイルについて、手元の中身 (blob) が、分岐点より後の比べる ref の
+ *   3. 未 push の commit が触った各ファイルについて、手元の中身 (blob と mode) が、分岐点より後の比べる ref の
  *      履歴で同じパスに現れる (消したファイルは ref の先にも無い)。パスと分岐点で絞らないと、古い版への
  *      戻し・空のファイル・他のファイルの写しが「入っている」に見える
  * commit の件名は使わない (stacked branch では全部外れる)。消してよいかは決めない (決めるのは gc.ts の blockers)。
@@ -15,7 +15,7 @@
  * 途中の commit (別の remote ブランチに push したものを含む) が何をしていても、手元の中身はすべて分岐点にある
  */
 
-import { git, gitBare } from "./git.ts";
+import { git, gitBare, gitZ } from "./git.ts";
 
 export type Landed =
   | { landed: true; how: string }
@@ -97,20 +97,21 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
 
   // -z: パスを引用符で囲ませない (core.quotePath)。--no-renames: 改名は消したパスと足したパスの 2 つとして見る。
   // 分岐点と HEAD の差で取るので、merge が持ち込んだ変更も入り、足して消しただけのファイルは入らない
-  const nul = (s: string) => s.split("\0").filter((l) => l !== "");
-  const blobOf = new Map<string, string>();
+  // --ignore-submodules=none: .gitmodules の ignore=all で、submodule の更新が差から消えるのを防ぐ
+  // 値は "mode blob"。手元に無ければ ""
+  const entryOf = new Map<string, string>();
   let best: { name: string; missing: string[] } | null = null;
   for (const t of targets.filter((t) => t.base)) {
-    const files = nul(await git(["diff", "-z", "--no-renames", "--name-only", t.base, head], path));
+    const files = await gitZ(["diff", "-z", "--no-renames", "--ignore-submodules=none", "--name-only", t.base, head], path);
     if (files.length === 0) return { landed: true, how: `the files are the same as at the branch point on ${t.name}` };
     const missing: string[] = [];
     for (const f of files) {
-      if (!blobOf.has(f)) {
-        const inHead = (await git(["ls-tree", "-z", "--name-only", head, "--", f], path)) !== "";
-        blobOf.set(f, inHead ? await git(["rev-parse", `${head}:${f}`], path) : "");
+      if (!entryOf.has(f)) {
+        const [mode, , blob] = (await gitZ(["ls-tree", "-z", head, "--", f], path))[0]?.split(/[ \t]/) ?? [];
+        entryOf.set(f, blob ? `${mode} ${blob}` : "");
       }
-      const blob = blobOf.get(f)!;
-      if (!blob) {
+      const entry = entryOf.get(f)!;
+      if (!entry) {
         // 手元で消したファイル: ref の先にも無ければ入っている
         const there = await gitAt(["cat-file", "-e", `${t.ref}:${f}`], t.cwd).then(
           () => true,
@@ -119,7 +120,16 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
         if (there) missing.push(f);
         continue;
       }
-      const seen = await gitAt(["log", `${t.base}..${t.ref}`, "-1", "--format=%H", `--find-object=${blob}`, "--", f], t.cwd);
+      // --find-object はその blob を消した (書き換えた) commit も拾う。変更後の側が手元と同じものだけを数える
+      // (raw の行は ":前mode 後mode 前blob 後blob 種類")。mode だけの変更は blob が分岐点と同じなので、これが無いと見誤る
+      const [mode, blob] = entry.split(" ");
+      const raw = lines(
+        await gitAt(["log", `${t.base}..${t.ref}`, "--format=", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", `--find-object=${blob}`, "--", f], t.cwd),
+      );
+      const seen = raw.some((l) => {
+        const [, newMode, , newBlob] = l.split(" ");
+        return newMode === mode && newBlob === blob;
+      });
       if (!seen) missing.push(f);
     }
     if (missing.length === 0) return { landed: true, how: `every changed file's content reached ${t.name} after the branch point` };

@@ -104,7 +104,7 @@ test("rd gc --yes and rd rm keep commits that are only on another local branch, 
   const reason = "unpushed commit(s) on local branch(es): feat/other (1)";
 
   const dry = await ccxRd("gc");
-  expect(dry.err).toContain(`${reason} (feat/other not landed: not in origin/main; only-here.txt)`);
+  expect(dry.err).toContain(`${reason} (feat/other: not landed: not in origin/main; only-here.txt)`);
   const gc = await ccxRd("gc", "--yes");
   expect([gc.code, gc.out, gc.err]).toEqual([0, "", expect.stringContaining(reason)]);
   const refused = await ccxRm(r.path);

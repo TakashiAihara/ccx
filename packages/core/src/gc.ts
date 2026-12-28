@@ -14,7 +14,7 @@ import type { Config } from "./config.ts";
 import { defaultBranch } from "./git.ts";
 import { unpushedLanded, type Landed } from "./landed.ts";
 import { mirrorPath } from "./mirror.ts";
-import type { RepodirInfo } from "./scan.ts";
+import { rereadRepodir, type RepodirInfo } from "./scan.ts";
 
 /** 削除してはいけない理由。空なら削除して安全。 */
 export function blockers(info: RepodirInfo): string[] {
@@ -186,8 +186,8 @@ export async function plan(infos: RepodirInfo[], opts: PlanOptions = {}): Promis
 
 /**
  * 実際に削除する。plan を通していない info は受け付けない設計にはしていないので、
- * 呼ぶ側が plan().remove だけを渡すこと。plan を通さずに渡された候補への守りとして blockers を
- * もう一度見る (同じスナップショットを見るので、plan の後に始まった session は捕まえない)。
+ * 呼ぶ側が plan().remove だけを渡すこと。plan は repodir を順に調べて時間がかかりうる (履歴を歩く、gh に
+ * 聞く) ので、消す直前に 1 つずつ読み直し、その間に作業や session が始まっていれば消さない。
  * force は人が理由を見たうえで消すと決めたもの (rd rm --force) で、見直さない (#116)。
  * 戻り値は消したパス
  */
@@ -195,7 +195,7 @@ export async function reclaim(candidates: Candidate[], opts: { force?: boolean }
   const removed: string[] = [];
 
   for (const c of candidates) {
-    if (!opts.force && blockers(c.info).length > 0) continue;
+    if (!opts.force && (blockers(c.info).length > 0 || blockers(await rereadRepodir(c.info)).length > 0)) continue;
     await rm(c.info.path, { recursive: true, force: true });
     removed.push(c.info.path);
   }

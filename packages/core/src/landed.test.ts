@@ -250,6 +250,44 @@ describe("unpushedLanded (#220)", () => {
     expect(await unpushedLanded(w, { branch: "wip" })).toEqual({ landed: false, how: "not in origin/main", missing: ["wip.txt"] });
   });
 
+  test("a new file whose name starts with a space is not mistaken for a deleted one (#370)", async () => {
+    const w = await clone("space");
+    await git(["switch", "--quiet", "-c", "feat"], w);
+    await commit(w, { "\u3000メモ.txt": "work\n" }, "add");
+    expect(await unpushedLanded(w)).toEqual({ landed: false, how: "not in origin/main", missing: ["\u3000メモ.txt"] });
+  });
+
+  test("a mode-only change is not landed by an upstream edit of that file, and is once the mode is upstream (#370)", async () => {
+    await landOnMain({ "run.sh": "one\n" });
+    const w = await clone("mode");
+    await git(["switch", "--quiet", "-c", "feat"], w);
+    await git(["update-index", "--chmod=+x", "run.sh"], w);
+    await git(["commit", "--quiet", "-m", "chmod"], w);
+    await landOnMain({ "run.sh": "two\n" });
+    await git(["fetch", "--quiet"], w);
+    expect(await unpushedLanded(w)).toEqual({ landed: false, how: "not in origin/main", missing: ["run.sh"] });
+
+    await landOnMain({ "run.sh": "one\n" });
+    await git(["update-index", "--chmod=+x", "run.sh"], other);
+    await git(["commit", "--quiet", "-m", "chmod with more"], other);
+    await git(["push", "--quiet", "origin", "main"], other);
+    await git(["fetch", "--quiet"], w);
+    expect((await unpushedLanded(w)).landed).toBe(true);
+  });
+
+  test("a submodule bump is seen even with ignore = all (#370)", async () => {
+    const w = await clone("sub");
+    await git(["switch", "--quiet", "-c", "feat"], w);
+    await Bun.write(join(w, ".gitmodules"), '[submodule "s"]\n\tpath = s\n\turl = ./s\n\tignore = all\n');
+    await git(["add", ".gitmodules"], w);
+    await git(["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},s`], w);
+    await git(["commit", "--quiet", "-m", "add submodule"], w);
+    await git(["push", "--quiet", "origin", "feat:main"], w);
+    await git(["update-index", "--cacheinfo", `160000,${"2".repeat(40)},s`], w);
+    await git(["commit", "--quiet", "-m", "bump"], w);
+    expect(await unpushedLanded(w)).toEqual({ landed: false, how: "not in origin/main", missing: ["s"] });
+  });
+
   test("with nothing to compare with, it says so instead of guessing", async () => {
     const w = await clone("no-ref");
     await git(["switch", "--quiet", "-c", "feat"], w);

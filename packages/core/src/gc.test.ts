@@ -360,6 +360,17 @@ describe("plan と reclaim", () => {
     expect(p.keep[0]!.blockers).toContain("younger than the minimum age");
   });
 
+  test("reclaim は消す直前に読み直し、plan の後に始まった作業を消さない (#370)", async () => {
+    const r = await createRepodir(cfg, spec(), {}, "0.1.0");
+    const p = await plan([find(await scanRepodirs(cfg), r.path)]);
+    expect(p.remove).toHaveLength(1);
+
+    await commitOn(r.path, "feat/late", { "late.txt": "after planning\n" });
+    await git(["switch", "--quiet", "main"], r.path);
+    expect(await reclaim(p.remove)).toEqual([]);
+    expect(await git(["log", "-1", "--format=%s", "feat/late"], r.path)).toBe("work on feat/late");
+  });
+
   test("reclaim は blockers を再評価し、危険なものは消さない", async () => {
     const safe = await createRepodir(cfg, spec(), {}, "0.1.0");
     const risky = await createRepodir(cfg, spec(), {}, "0.1.0");
