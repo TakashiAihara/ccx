@@ -817,3 +817,32 @@ func TestClaimFindsAHomeWhosePathLooksLikeAGlob(t *testing.T) {
 		t.Fatalf("home %q, want %q", home, other)
 	}
 }
+
+// A mark is set and taken back under the home the session ran in, which its marks
+// still tell once the transcript is pruned.
+func TestHomeForFollowsTheTranscriptThenTheMarks(t *testing.T) {
+	own, other := t.TempDir(), t.TempDir()
+	clock := time.Now()
+	r := newConcern(t, own, &fakeCenter{}, &clock, nil)
+	r.learned = []string{other}
+	mkdir := func(p ...string) {
+		if err := os.MkdirAll(filepath.Join(p...), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	touch := func(home, id string) {
+		mkdir(home, "projects", "p")
+		if err := os.WriteFile(filepath.Join(home, "projects", "p", id+".jsonl"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	touch(own, idA)
+	touch(other, idB)
+	mkdir(other, "sessions", idA)
+	mkdir(other, "sessions", idC)
+	for id, want := range map[string]string{idA: "", idB: other, idC: other, "excited-giraffe": ""} {
+		if got := r.HomeFor(id); got != want {
+			t.Errorf("HomeFor(%s) = %q, want %q", id, got, want)
+		}
+	}
+}

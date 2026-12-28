@@ -261,6 +261,11 @@ test("Undo asks for the mark off, and only the newest mark of a session has one"
     ["undoing done: waiting for the ccx-agent on m1", true],
     ["marked done", true],
   ]);
+  // the session is still marked, so the page has to offer the way back again
+  marks[0] = finished({ outcome: "MARK_OUTCOME_FAILED", detail: "disk full" });
+  tick(2000);
+  await settle();
+  expect(recent(0).map((e) => [e.textContent, e.hidden])).toEqual([["not undone: disk full", false], ["Undo", false]]);
 });
 
 test("a mark that failed, or that the center refused, says why and can be asked for again", async () => {

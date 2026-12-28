@@ -321,8 +321,9 @@ export const UI_SCRIPT = String.raw`(() => {
       row.text.textContent = isMark ? markStatusOf(r).text : statusOf(r).text;
       // what ccx printed there, e.g. that the center did not hear of the mark
       row.text.title = isMark ? r.detail || "" : "";
-      // only the newest mark of a session can be taken back, and one that failed set nothing
-      row.undo.hidden = !isMark || Boolean(r.off) || r.outcome === "MARK_OUTCOME_FAILED" || marks.find((m) => rowKey(m.key) === rk) !== r;
+      // only the newest mark of a session can be taken back: one that is set or waits to be, or one whose
+      // Undo failed, since that session is still marked and so on no other list
+      row.undo.hidden = !isMark || Boolean(r.off) !== (r.outcome === "MARK_OUTCOME_FAILED") || marks.find((m) => rowKey(m.key) === rk) !== r;
       row.undo.disabled = busy.has(rk);
       const [label, machine, user, sid, at] = row.cells;
       label.textContent = labels.get(rk) || "-";

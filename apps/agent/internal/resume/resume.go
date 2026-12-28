@@ -495,12 +495,22 @@ func (r *Resume) homeWith(id string) string {
 }
 
 // HomeFor is the Claude home to run ccx under for this session: the one that
-// holds its transcript when that is not this process's own, else "".
+// holds its transcript, or its marks once the transcript is pruned, when that is
+// not this process's own, else "".
 func (r *Resume) HomeFor(id string) string {
-	if h := r.homeWith(id); h != r.opts.DefaultHome {
-		return h
+	h := r.homeWith(id)
+	if h == "" {
+		for _, x := range r.homes() {
+			if fi, err := os.Stat(filepath.Join(x, "sessions", id)); err == nil && fi.IsDir() {
+				h = x
+				break
+			}
+		}
 	}
-	return ""
+	if h == r.opts.DefaultHome {
+		return ""
+	}
+	return h
 }
 
 func (r *Resume) open(ctx context.Context, req *ccxv1.ResumeRequest) {
