@@ -180,7 +180,8 @@ test("a request keeps its session's label while a search hides the session, and 
 });
 
 test("a session on a machine that stopped reporting is listed, with Open off and the reason", async () => {
-  answer = () => ({ sessions: [session("1"), session("2", { liveness: undefined })], totalSize: 2 });
+  // not "1": its request is still waiting, which turns Open off by itself
+  answer = () => ({ sessions: [session("5"), session("6", { liveness: undefined })], totalSize: 2 });
   await open();
   const open_ = ids.rows!.children.map((r) => r.children[0]!.children);
   expect(open_.map(([btn]) => btn!.disabled)).toEqual([false, true]);
