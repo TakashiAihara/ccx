@@ -1,6 +1,7 @@
 /**
  * ccx rd rm を CLI として叩く。blockers を見て止まること、--force で本当に消えること (#116)、
- * 中にシェルがいる repodir を止めること (#221)、rd ls のパスでも指せること。
+ * 中にシェルがいる repodir を止めること (#221)、rd ls のパスでも指せること。rd gc / rm が、今のブランチ以外に
+ * しか無い未 push の commit を消さないこと (#370)。
  */
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -52,8 +53,10 @@ afterAll(async () => {
   await rm(tmp, { recursive: true, force: true });
 });
 
-async function ccxRm(...args: string[]) {
-  const p = Bun.spawn(["bun", "run", cli, "rd", "rm", ...args], {
+const ccxRm = (...args: string[]) => ccxRd("rm", ...args);
+
+async function ccxRd(...args: string[]) {
+  const p = Bun.spawn(["bun", "run", cli, "rd", ...args], {
     env: { ...process.env, CCX_ROOT: cfg.root, GIT_CONFIG_GLOBAL: gitconfig, XDG_CONFIG_HOME: tmp, CCX_HUB_URL: "" },
     stdout: "pipe",
     stderr: "pipe",
@@ -88,3 +91,37 @@ test.skipIf(process.platform !== "linux")("rd rm refuses a repodir a shell is st
     await shell.exited;
   }
 });
+
+test("rd gc --yes and rd rm keep commits that are only on another local branch, and name the branch (#370)", async () => {
+  const r = await createRepodir(cfg, parseRepoSpec("test-owner/demo", { defaultHost: "github.com" }), {}, "0.1.0");
+  await git(["config", "user.email", "t@example.com"], r.path);
+  await git(["config", "user.name", "t"], r.path);
+  await git(["switch", "--quiet", "-c", "feat/other"], r.path);
+  await Bun.write(join(r.path, "only-here.txt"), "work\n");
+  await git(["add", "only-here.txt"], r.path);
+  await git(["commit", "--quiet", "-m", "work"], r.path);
+  await git(["switch", "--quiet", "main"], r.path);
+  const reason = "unpushed commit(s) on local branch(es): feat/other (1)";
+
+  const dry = await ccxRd("gc");
+  expect(dry.err).toContain(`${reason} (feat/other: not landed: not in origin/main; only-here.txt)`);
+  const gc = await ccxRd("gc", "--yes");
+  expect([gc.code, gc.out, gc.err]).toEqual([0, "", expect.stringContaining(reason)]);
+  const refused = await ccxRm(r.path);
+  expect([refused.code, refused.err]).toEqual([1, expect.stringContaining(reason)]);
+  expect(await exists(r.path)).toBe(true);
+
+  // 中身が上流 (mirror) に入れば、止める理由にならない
+  const land = join(tmp, "land");
+  await git(["clone", "--quiet", join(tmp, "source.git"), land]);
+  await git(["config", "user.email", "t@example.com"], land);
+  await git(["config", "user.name", "t"], land);
+  await Bun.write(join(land, "only-here.txt"), "work\n");
+  await git(["add", "only-here.txt"], land);
+  await git(["commit", "--quiet", "-m", "squashed"], land);
+  await git(["push", "--quiet", "origin", "main"], land);
+  await git(["--git-dir", join(cfg.mirrorRoot, "github.com/test-owner/demo.git"), "remote", "update"]);
+  const removed = await ccxRm(r.path);
+  expect([removed.code, removed.out.trim()]).toEqual([0, r.path]);
+  expect(await exists(r.path)).toBe(false);
+}, 30_000); // ccx を 4 回起動する

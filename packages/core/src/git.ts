@@ -12,7 +12,15 @@ export class GitError extends Error {
 }
 
 export async function git(args: string[], cwd?: string): Promise<string> {
-  return run(cwd ? ["git", "-C", cwd, ...args] : ["git", ...args]);
+  return (await run(cwd ? ["git", "-C", cwd, ...args] : ["git", ...args])).trim();
+}
+
+/**
+ * `-z` の出力を要素に割る。git() と違って端の空白を落とさない: 空白で始まるファイル名が別の名前になる。
+ * パスは pathspec ではなく名前として渡す: `[id].tsx` が i.tsx にも当たるのを防ぐ。bare は gitBare と同じ理由
+ */
+export async function gitZ(args: string[], dir: string, bare = false): Promise<string[]> {
+  return (await run(["git", bare ? "--git-dir" : "-C", dir, "--literal-pathspecs", ...args])).split("\0").filter((s) => s !== "");
 }
 
 /**
@@ -20,7 +28,7 @@ export async function git(args: string[], cwd?: string): Promise<string> {
  * `--git-dir` で明示した bare repo は explicit でも開ける (#275)。
  */
 export async function gitBare(args: string[], gitDir: string): Promise<string> {
-  return run(["git", "--git-dir", gitDir, ...args]);
+  return (await run(["git", "--git-dir", gitDir, ...args])).trim();
 }
 
 async function run(argv: string[]): Promise<string> {
@@ -36,7 +44,7 @@ async function run(argv: string[]): Promise<string> {
   ]);
 
   if (code !== 0) throw new GitError(argv.slice(1), code, stderr);
-  return stdout.trim();
+  return stdout;
 }
 
 /** リモートの default branch (HEAD が指す先) を得る。gitDir は bare repo (mirror) で、work tree は渡せない。 */

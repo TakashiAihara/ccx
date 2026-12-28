@@ -6,6 +6,8 @@ import { join, resolve } from "node:path";
 
 import {
   blockers,
+  checkBranches,
+  checkLanded,
   createRepodir,
   loadConfig,
   parseDuration,
@@ -15,9 +17,6 @@ import {
   plan,
   reclaim,
   scanRepodirs,
-  unpushedLanded,
-  mirrorPath,
-  defaultBranch,
   type Landed,
   specToSlug,
   summarizeProblems,
@@ -210,6 +209,10 @@ repodir
     }
   });
 
+const landedNote = (branch: string, l: Landed) =>
+  `${branch}: ` +
+  (l.landed ? `content found upstream: ${l.how}` : `not landed: ${l.how}${l.missing.length ? `; ${l.missing.join(", ")}` : ""}`);
+
 repodir
   .command("gc")
   .description("Reclaim repodirs that hold no work. Dry run unless --yes is given.")
@@ -227,23 +230,14 @@ repodir
       finishedOnly: o.finishedOnly,
       checkGoal: o.checkGoal,
       minAgeMs: o.minAge ? parseDuration(o.minAge) : undefined,
+      checkBranches: (info) => checkBranches(cfg, info),
     });
 
     // 未 push で止めたものは、中身が上流に入っているかを添える (#220)。消すかは決めない
     // --yes では表示しないので見ない。1 件ずつ: 履歴を歩く git を repodir の数だけ同時に走らせない
     const landed = new Map<string, Landed>();
     for (const c of o.yes ? [] : p.keep.filter((c) => (c.info.git.unpushed ?? 0) > 0)) {
-      const mirror = mirrorPath(cfg, c.info.spec);
-      const branch = await defaultBranch(mirror).catch(() => "");
-      const l: Landed = await unpushedLanded(c.info.path, {
-        baseBranch: c.info.meta?.baseBranch,
-        mirror: branch ? { path: mirror, branch } : undefined,
-      }).catch((e: unknown) => ({
-        landed: false as const,
-        how: `could not check: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`,
-        missing: [],
-      }));
-      landed.set(c.info.dirId, l);
+      landed.set(c.info.dirId, await checkLanded(cfg, c.info));
     }
 
     if (o.json && !o.yes) {
@@ -254,8 +248,10 @@ repodir
 
     for (const c of p.keep) {
       const l = landed.get(c.info.dirId);
-      const note = !l ? "" : l.landed ? ` (content found upstream: ${l.how})` : ` (not landed: ${l.how}${l.missing.length ? `; ${l.missing.join(", ")}` : ""})`;
-      console.error(`keep    ${c.info.dirId}  ${c.blockers.join("; ")}${note}`);
+      const notes = l ? [landedNote(c.info.git.branch ?? "HEAD", l)] : [];
+      // 残す理由になったもの (入っていないものと、今のブランチ) だけ添える
+      for (const b of c.info.git.unpushedBranches ?? []) if (b.landed && (!b.landed.landed || b.branch === c.info.git.branch)) notes.push(landedNote(b.branch, b.landed));
+      console.error(`keep    ${c.info.dirId}  ${c.blockers.join("; ")}${notes.map((n) => ` (${n})`).join("")}`);
     }
     for (const c of p.remove) {
       const why = c.finished ? ` (${c.finished})` : "";
@@ -271,6 +267,9 @@ repodir
     }
 
     const removed = await reclaim(p.remove);
+    for (const c of p.remove) {
+      if (!removed.includes(c.info.path)) console.error(`keep    ${c.info.dirId}  work or a session appeared after it was checked`);
+    }
     console.error(`\nremoved ${removed.length} repodir(s)`);
     for (const path of removed) console.log(path);
   });
@@ -298,6 +297,7 @@ repodir
     }
 
     const info = hits[0]!;
+    await checkBranches(cfg, info);
     const b = blockers(info);
 
     if (b.length > 0 && !o.force) {

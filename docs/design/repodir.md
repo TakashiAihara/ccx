@@ -240,8 +240,17 @@ A repodir may be deleted when **all** of the following hold:
 
 - no active session
 - the working tree is clean
-- there are no unpushed commits
+- there are no unpushed commits, on **any** local branch
 - there are no stashes
+
+Looking only at the current branch is not enough: switch back to `main` after committing elsewhere and
+the repodir looks empty while still holding the only copy of that work (#370). But in a repository that
+squash-merges, every finished branch looks unpushed forever, so a branch other than the current one
+stops blocking once its *content* is found upstream (#220): the same patches, the same file contents
+after the branch point, or no difference left from the branch point (work committed and then reverted
+on that branch counts as this). That is decided from the repodir's remote refs and the mirror as they are; `gc`
+does not fetch, so a merge the mirror has not seen yet keeps the repodir. Unpushed
+commits on the current branch always block; the dry run says whether their content is upstream.
 
 When `goal` is set, closure can also be detected rather than merely permitted: a closed issue or a
 merged PR means the work is done and the directory is a candidate for removal.
