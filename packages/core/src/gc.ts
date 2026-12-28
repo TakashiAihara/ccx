@@ -25,7 +25,7 @@ export function blockers(info: RepodirInfo): string[] {
   const ids = info.session.sessionIds;
   if (ids === null) out.push("cannot determine whether session transcripts are still on this machine");
   else if (ids.length > 0) {
-    out.push(`transcripts of ${ids.length} session(s) are still on this machine: ${ids.map((i) => i.slice(0, 8)).join(", ")} (to free it: ccx tr push, then ccx tr prune)`);
+    out.push(`transcripts of ${ids.length} session(s) are still on this machine: ${ids.map((i) => i.slice(0, 8)).join(", ")} (to free it: ccx tr push <id>..., then ccx tr prune <id>...)`);
   }
   if (info.processes.length > 0) {
     const ps = info.processes.map((p) => `${p.pid} ${p.command}`).join(", ");

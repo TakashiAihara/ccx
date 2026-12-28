@@ -132,7 +132,7 @@ test("rd gc --yes and rd rm keep a repodir while a closed session's transcript i
   await Bun.write(transcript, "{}\n");
   const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
   await utimes(transcript, yesterday, yesterday);
-  const reason = "transcripts of 1 session(s) are still on this machine: aaaaaaaa (to free it: ccx tr push, then ccx tr prune)";
+  const reason = "transcripts of 1 session(s) are still on this machine: aaaaaaaa (to free it: ccx tr push <id>..., then ccx tr prune <id>...)";
 
   const gc = await ccxRd("gc", "--yes");
   expect([gc.code, gc.out, gc.err]).toEqual([0, "", expect.stringContaining(reason)]);

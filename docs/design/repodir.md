@@ -246,7 +246,7 @@ A repodir may be deleted when **all** of the following hold:
 `ccx session resume` opens a closed session only in the directory it ran in (`resume.md`). So a repodir
 stays for as long as this machine holds the transcript of any Claude Code session that was started in
 it or in a directory inside it, however long ago it ended (#371). It becomes removable once the
-transcript is in the store and gone from here: `ccx tr push`, then `ccx tr prune`, which says why when
+transcript is in the store and gone from here: `ccx tr push <id>...`, then `ccx tr prune <id>...`, which says why when
 it refuses one (`transcript-store.md`). Claude Code also deletes old transcripts itself
 (`cleanupPeriodDays`), and that frees the repodir too. Without a store there is nowhere to push to;
 `rd rm --force` removes the repodir and leaves the transcript.

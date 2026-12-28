@@ -118,7 +118,7 @@ describe("blockers", () => {
     const A = "aaaaaaaa-0000-4000-8000-000000000001";
     const B = "bbbbbbbb-0000-4000-8000-000000000002";
     const kept = (...ids: string[]) => [
-      `transcripts of ${ids.length} session(s) are still on this machine: ${ids.map((i) => i.slice(0, 8)).join(", ")} (to free it: ccx tr push, then ccx tr prune)`,
+      `transcripts of ${ids.length} session(s) are still on this machine: ${ids.map((i) => i.slice(0, 8)).join(", ")} (to free it: ccx tr push <id>..., then ccx tr prune <id>...)`,
     ];
     const setup = async () => {
       const r = await createRepodir(cfg, spec(), {}, "0.1.0");
