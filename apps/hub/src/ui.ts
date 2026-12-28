@@ -333,7 +333,7 @@ export const UI_SCRIPT = String.raw`(() => {
         return;
       }
       sessions = data.sessions;
-      for (const s of sessions) if (s.state && s.state.label) labels.set(rowKey(s.key), s.state.label);
+      for (const s of sessions) labels.set(rowKey(s.key), (s.state && s.state.label) || "");
       more.hidden = !data.more;
       listMsg.className = "msg";
       if (sessions.length) listMsg.textContent = sessions.length < data.total ? sessions.length + " of " + data.total + " sessions" : data.total === 1 ? "1 session" : data.total + " sessions";

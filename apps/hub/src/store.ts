@@ -287,7 +287,9 @@ const SEARCHED = sql`lower(
   coalesce(st.label, '') || char(10) || coalesce(st.task, '') || char(10) || coalesce(d.first_prompt, '') || char(10) || coalesce(d.last_reply, '')
   || char(10) || s.cwd || char(10) || s.machine || char(10) || s.os_user || char(10) || s.session_id)`;
 
-/** ccx.v1.AgentKind の値を全部。session_digest の鍵は agent を含むので、名指ししないと索引を session_id まで使えない */
+/** ccx.v1.AgentKind の値を全部。session_digest の鍵は agent を含むので、名指ししないと索引を session_id まで使えない。
+ * 種類は id から決まる (digest.ts の agentKindOf) ので、1 つの session に当たる行は 1 つ。その決め方を変えるときは、目印を消して
+ * 写しを作り直す。残った古い種類の行があると、同じ session が 2 度並ぶ */
 const AGENT_KINDS = sql.raw(Object.values(AgentKind).filter((v) => typeof v === "number").join(", "));
 
 /**

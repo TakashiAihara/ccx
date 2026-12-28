@@ -42,6 +42,7 @@ class El {
   }
 }
 
+const REQUEST = { id: "r1", key: { machine: "m1", user: "u", sessionId: "1" }, requestedAt: "2026-12-28T00:00:00Z" };
 type Req = { query: string; limit: number; pageToken: string };
 type Answer = { sessions?: unknown[]; nextPageToken?: string; totalSize?: number };
 
@@ -82,7 +83,7 @@ async function open() {
   const document = { getElementById: (id: string) => (ids[id] ??= new El()), createElement: () => new El(), addEventListener() {}, visibilityState: "visible" };
   const localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
   const fetch = async (path: string, init: { body: string }) => {
-    if (!path.endsWith("/ListSessions")) return new Response("{}");
+    if (!path.endsWith("/ListSessions")) return new Response(JSON.stringify({ requests: [REQUEST] }));
     const r = JSON.parse(init.body) as Req;
     asked.push(r);
     return new Response(JSON.stringify(await answer(r)));
@@ -164,6 +165,18 @@ test("an answer to an older search is dropped, and the newest search is asked", 
   held.fast!();
   await settle();
   expect(titles()).toEqual(["fast"]);
+});
+
+test("a request keeps its session's label while a search hides the session, and drops it once the label is gone", async () => {
+  const label = () => ids.recent!.children[0]!.children[1]!.textContent;
+  await open();
+  expect(label()).toBe("L1");
+  answer = () => ({});
+  await type("zzz");
+  expect(label()).toBe("L1");
+  answer = () => ({ sessions: [session("1", { state: {} })], totalSize: 1 });
+  await type("");
+  expect(label()).toBe("-");
 });
 
 test("a session on a machine that stopped reporting is listed, with Open off and the reason", async () => {
