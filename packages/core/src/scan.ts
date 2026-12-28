@@ -6,7 +6,7 @@
  * ディレクトリから導出する。複製すれば必ず同期ずれを起こすため。
  */
 
-import { readdir, readlink, realpath } from "node:fs/promises";
+import { readdir, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -22,7 +22,7 @@ import {
   type RepodirState,
 } from "./meta.ts";
 import type { RepoSpec } from "./repospec.ts";
-import { claudeHome } from "./session-state.ts";
+import { claudeHome, UUID } from "./session-state.ts";
 
 /** この時間だけ session の JSONL が更新されていなければ、生きていないとみなす */
 export const SESSION_IDLE_MS = 15 * 60 * 1000;
@@ -56,6 +56,11 @@ export type SessionState = {
   active: boolean;
   lastActivity: Date | null;
   transcripts: number;
+  /**
+   * 手元に transcript が残っている session の id (#371)。動いているかは問わない。数えるのは tr prune が消せる
+   * もの (<uuid>.jsonl) だけ: それ以外を数えると、push しても repodir を手放せない。調べられなければ null
+   */
+  sessionIds: string[] | null;
 };
 
 export type RepodirInfo = {
@@ -115,33 +120,89 @@ export function encodeCwd(path: string): string {
 }
 
 /**
- * その cwd の session の transcript がある場所。CLAUDE_CONFIG_DIR (#232) と ~/.claude の両方を見る:
+ * session の transcript がある場所。CLAUDE_CONFIG_DIR (#232) と ~/.claude の両方を見る:
  * ccx を叩いた shell と session とで CLAUDE_CONFIG_DIR が違っても (片方だけに設定がある等)、見る範囲を
- * 以前 (~/.claude だけ) より狭めない。それ以外の config dir (cswap の別アカウント等) で動く session は
- * 見えない。gc でそれを守るのは cwd の process (/proc を読むので Linux だけ。macOS では守られない)
+ * 以前 (~/.claude だけ) より狭めない。それ以外の config dir (cswap の別アカウント等) の session は
+ * 見えず、transcript が残っていても repodir は守られない。動いている間だけ、cwd の process が守る (/proc を
+ * 読むので Linux だけ)
  */
 export const defaultClaudeHomes = () => [...new Set([claudeHome(), join(homedir(), ".claude")])];
 
-async function sessionState(path: string, idleMs: number, homes: string[]): Promise<SessionState> {
-  const files: string[] = [];
-  for (const dir of homes.map((home) => join(home, "projects", encodeCwd(path)))) {
-    try {
-      for (const n of await readdir(dir)) if (n.endsWith(".jsonl")) files.push(join(dir, n));
-    } catch {
-      // その config dir に、この cwd の session が無い
+/** 無いのは「無い」、読めない (EACCES 等) のは「分からない」。混ぜると、残っている transcript を無いと読む */
+const isAbsent = (e: unknown) => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
+
+/**
+ * project ディレクトリを探すときの鍵。Claude Code は英数字以外をすべて - にする (cli.js 2.1.42 で確認) ので、
+ * encodeCwd では host の port (forge:3000) や root の空白で名前が食い違う。tr pull は encodeCwd の名前で
+ * 置くので、両方を同じ鍵に寄せる
+ */
+const projectKey = (name: string) => name.replace(/[^a-zA-Z0-9]/g, "-");
+
+type ProjectDirs = {
+  /** projectKey にした cwd → その cwd か、その中の dir で動いた session の project ディレクトリ */
+  under: Map<string, string[]>;
+  /** 読めない config dir があった */
+  incomplete: boolean;
+};
+
+/**
+ * すべての config dir の projects/ を 1 度だけ読む。repodir ごとに読むと、repodir の数だけ増える。
+ * 名前から cwd は戻せない (/ も . も -) ので、- で切れる先頭部分すべてから引けるようにする。
+ * 余分に当たるのは名前が <dir-id>- で始まるものだけで、dir-id は他と重ならない
+ */
+async function projectDirs(homes: string[]): Promise<ProjectDirs> {
+  const out: ProjectDirs = { under: new Map(), incomplete: false };
+  for (const projects of homes.map((home) => join(home, "projects"))) {
+    const names = await readdir(projects).catch((e: unknown): string[] => {
+      if (!isAbsent(e)) out.incomplete = true;
+      return [];
+    });
+    for (const name of names) {
+      const key = projectKey(name);
+      for (let end = key.indexOf("-", 1); ; end = key.indexOf("-", end + 1)) {
+        const prefix = end === -1 ? key : key.slice(0, end);
+        const dirs = out.under.get(prefix);
+        if (dirs) dirs.push(join(projects, name));
+        else out.under.set(prefix, [join(projects, name)]);
+        if (end === -1) break;
+      }
     }
   }
+  return out;
+}
 
+/** paths は同じ repodir を指すパス (root が symlink を通っていると、session は実パスで記録する) */
+async function sessionState(paths: string[], idleMs: number, projects: ProjectDirs): Promise<SessionState> {
   let last: Date | null = null;
-  for (const f of files) {
-    const { mtime } = await Bun.file(f).stat();
-    if (!last || mtime > last) last = mtime;
+  let transcripts = 0;
+  let unknown = projects.incomplete;
+  const ids = new Set<string>();
+
+  for (const dir of new Set(paths.flatMap((p) => projects.under.get(projectKey(p)) ?? []))) {
+    try {
+      for (const n of await readdir(dir)) {
+        if (!n.endsWith(".jsonl")) continue;
+        // 先の無い symlink / 読む間に消えた transcript (tr prune 等) は無いものとする
+        const s = await stat(join(dir, n)).catch((e: unknown) => {
+          if (isAbsent(e)) return null;
+          throw e;
+        });
+        if (!s) continue;
+        transcripts++;
+        if (!last || s.mtime > last) last = s.mtime;
+        const id = n.slice(0, -".jsonl".length);
+        if (UUID.test(id)) ids.add(id);
+      }
+    } catch (e) {
+      if (!isAbsent(e)) unknown = true;
+    }
   }
 
   return {
     active: last !== null && Date.now() - last.getTime() < idleMs,
     lastActivity: last,
-    transcripts: files.length,
+    transcripts,
+    sessionIds: unknown ? null : [...ids].sort(),
   };
 }
 
@@ -202,15 +263,15 @@ async function readOne(
   spec: RepoSpec,
   dirId: string,
   idleMs: number,
-  homes: string[],
+  projects: ProjectDirs,
   procs: (CwdProcess & { cwd: string })[],
 ): Promise<RepodirInfo> {
-  const [meta, state, g, s, real] = await Promise.all([
+  const real = await realpath(path).catch(() => path);
+  const [meta, state, g, s] = await Promise.all([
     loadMeta(path),
     loadState(path),
     gitState(path),
-    sessionState(path, idleMs, homes),
-    realpath(path).catch(() => path),
+    sessionState([path, real], idleMs, projects),
   ]);
 
   return {
@@ -234,7 +295,7 @@ async function readOne(
  * 上流に入ったという答え (landed) は、ブランチの先が動いていなければ引き継ぐ (中身が同じなので変わらない)
  */
 export async function rereadRepodir(info: RepodirInfo): Promise<RepodirInfo> {
-  const now = await readOne(info.path, info.spec, info.dirId, SESSION_IDLE_MS, defaultClaudeHomes(), await cwdProcesses());
+  const now = await readOne(info.path, info.spec, info.dirId, SESSION_IDLE_MS, await projectDirs(defaultClaudeHomes()), await cwdProcesses());
   for (const b of now.git.unpushedBranches ?? []) {
     b.landed = info.git.unpushedBranches?.find((o) => o.branch === b.branch && o.tip === b.tip)?.landed;
   }
@@ -286,7 +347,7 @@ export type ScanOptions = {
 /** root 配下の repodir をすべて読む。<host>/<owner>/<repo>/<dir-id> の 4 階層。 */
 export async function scanRepodirs(cfg: Config, opts: ScanOptions = {}): Promise<RepodirInfo[]> {
   const idleMs = opts.idleMs ?? SESSION_IDLE_MS;
-  const homes = opts.claudeHomes ?? defaultClaudeHomes();
+  const projects = await projectDirs(opts.claudeHomes ?? defaultClaudeHomes());
   const found: Promise<RepodirInfo>[] = [];
   const procs = await cwdProcesses(opts.procRoot);
 
@@ -299,7 +360,7 @@ export async function scanRepodirs(cfg: Config, opts: ScanOptions = {}): Promise
         for (const dirId of await subdirs(join(cfg.root, host, owner, repo))) {
           if (!isDirId(dirId)) continue;
           const path = join(cfg.root, host, owner, repo, dirId);
-          found.push(readOne(path, { host, owner, repo }, dirId, idleMs, homes, procs));
+          found.push(readOne(path, { host, owner, repo }, dirId, idleMs, projects, procs));
         }
       }
     }

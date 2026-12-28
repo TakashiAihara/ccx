@@ -6,7 +6,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,7 +17,7 @@ import { metaPath, statePath, writeState } from "./meta.ts";
 import { ensureMirror } from "./mirror.ts";
 import { createRepodir } from "./repodir.ts";
 import { parseRepoSpec } from "./repospec.ts";
-import { scanRepodirs, type RepodirInfo } from "./scan.ts";
+import { encodeCwd, scanRepodirs, type RepodirInfo } from "./scan.ts";
 
 const REMOTE = "https://github.com/test-owner/demo.git";
 
@@ -38,6 +38,15 @@ async function commitOn(path: string, branch: string, files: Record<string, stri
     await git(["add", f], path);
   }
   await git(["commit", "--quiet", "-m", `work on ${branch}`], path);
+}
+
+/** cwd で動いて閉じた session の transcript を置く。最後の書き込みは 1 日前 */
+async function closedSession(home: string, cwd: string, id: string): Promise<string> {
+  const path = join(home, "projects", encodeCwd(cwd), `${id}.jsonl`);
+  await Bun.write(path, "{}\n");
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  await utimes(path, yesterday, yesterday);
+  return path;
 }
 
 beforeAll(async () => {
@@ -103,6 +112,87 @@ describe("blockers", () => {
     const info = find(await scanRepodirs(cfg, { procRoot: proc }), r.path);
     expect(info.processes.sort((a, b) => a.pid - b.pid)).toEqual([{ pid: 101, command: "zsh" }, { pid: 102, command: "vim" }]);
     expect(blockers(info)).toContain("2 process(es) have their cwd in it: 101 zsh, 102 vim");
+  });
+
+  describe("手元に transcript が残る session の repodir は、閉じていても残す (#371)", () => {
+    const A = "aaaaaaaa-0000-4000-8000-000000000001";
+    const B = "bbbbbbbb-0000-4000-8000-000000000002";
+    const kept = (...ids: string[]) => [
+      `transcripts of ${ids.length} session(s) are still on this machine: ${ids.map((i) => i.slice(0, 8)).join(", ")} (to free it: ccx tr push, then ccx tr prune)`,
+    ];
+    const setup = async () => {
+      const r = await createRepodir(cfg, spec(), {}, "0.1.0");
+      const home = await mkdtemp(join(tmp, "claude-"));
+      const check = async (claudeHomes = [home], c = cfg, path = r.path) => blockers(find(await scanRepodirs(c, { claudeHomes }), path));
+      return { r, home, check };
+    };
+
+    test("1 日前に閉じた session で止まり、transcript が消えれば止まらない", async () => {
+      const { r, home, check } = await setup();
+      const transcript = await closedSession(home, r.path, A);
+      expect(await check()).toEqual(kept(A));
+      await rm(transcript);
+      expect(await check()).toEqual([]);
+    });
+
+    test("どの config dir にあっても数える。repodir の中の dir で動いた session も数える", async () => {
+      const { r, home, check } = await setup();
+      const other = await mkdtemp(join(tmp, "claude-"));
+      await closedSession(home, join(r.path, "apps/cli"), B);
+      await closedSession(other, r.path, A);
+      expect(await check([home, other])).toEqual(kept(A, B));
+      expect(await check([home])).toEqual(kept(B));
+    });
+
+    test("別の repodir の transcript では止まらない", async () => {
+      const { home, check } = await setup();
+      const neighbour = await createRepodir(cfg, spec(), {}, "0.1.0");
+      await closedSession(home, neighbour.path, A);
+      await closedSession(home, cfg.root, B);
+      expect(await check()).toEqual([]);
+    });
+
+    test("root が symlink を通っていても、実パスで記録された transcript を数える", async () => {
+      const { r, home, check } = await setup();
+      const link = join(tmp, "root-link-371");
+      await symlink(cfg.root, link);
+      await closedSession(home, r.path, A);
+      expect(await check([home], { ...cfg, root: link }, r.path.replace(cfg.root, link))).toEqual(kept(A));
+    });
+
+    test("path に / . _ 以外の記号があっても、Claude Code が付ける名前と tr pull が付ける名前の両方を数える", async () => {
+      const { home } = await setup();
+      const c = { ...cfg, root: join(tmp, "my root:3000") };
+      const r = await createRepodir(c, spec(), {}, "0.1.0");
+      const check = async () => blockers(find(await scanRepodirs(c, { claudeHomes: [home] }), r.path));
+      const id = r.path.split("/").at(-1)!;
+      await Bun.write(join(home, "projects", `${tmp.replaceAll(/[/._]/g, "-")}-my-root-3000-github-com-test-owner-demo-${id}`, `${A}.jsonl`), "{}\n");
+      await closedSession(home, r.path, B);
+      expect(await check()).toEqual(["a session is active", ...kept(A, B)]);
+    });
+
+    test("tr prune が消さないもの (session id でない名前、先の無い symlink) では止まらない", async () => {
+      const { r, home, check } = await setup();
+      await closedSession(home, r.path, "agent-0123abcd");
+      await symlink(join(home, "nowhere"), join(home, "projects", encodeCwd(r.path), `${A}.jsonl`));
+      expect(await check()).toEqual([]);
+    });
+
+    test("transcript の有無を調べられなければ止める", async () => {
+      const unknown = ["cannot determine whether session transcripts are still on this machine"];
+      const { r, home, check } = await setup();
+      // 自分を指す symlink は ELOOP。root で走っても読めない
+      const project = join(home, "projects", encodeCwd(r.path));
+      await mkdir(join(home, "projects"));
+      await symlink(project, project);
+      expect(await check()).toEqual(unknown);
+
+      const broken = await mkdtemp(join(tmp, "claude-"));
+      await symlink(join(broken, "projects"), join(broken, "projects"));
+      expect(await check([broken])).toEqual(unknown);
+      // Claude Code を使っていないだけの machine では止めない
+      expect(await check([join(tmp, "no-claude-here")])).toEqual([]);
+    });
   });
 
   test("root が symlink を通っていても、実パスの cwd を数える (#221)", async () => {
@@ -379,6 +469,27 @@ describe("plan と reclaim", () => {
     await git(["switch", "--quiet", "main"], r.path);
     expect(await reclaim(p.remove)).toEqual([]);
     expect(await git(["log", "-1", "--format=%s", "feat/late"], r.path)).toBe("work on feat/late");
+  });
+
+  test("plan の後で transcript が置かれた repodir は消さない (tr pull など) (#371)", async () => {
+    const r = await createRepodir(cfg, spec(), {}, "0.1.0");
+    const home = await mkdtemp(join(tmp, "claude-"));
+    const savedHome = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = home;
+    try {
+      const p = await plan([find(await scanRepodirs(cfg), r.path)]);
+      expect(p.remove).toHaveLength(1);
+
+      const transcript = await closedSession(home, r.path, "aaaaaaaa-0000-4000-8000-000000000001");
+      expect(await reclaim(p.remove)).toEqual([]);
+      expect(await Bun.file(join(r.path, "README.md")).exists()).toBe(true);
+
+      await rm(transcript);
+      expect(await reclaim(p.remove)).toEqual([r.path]);
+    } finally {
+      if (savedHome === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = savedHome;
+    }
   });
 
   test("reclaim は blockers を再評価し、危険なものは消さない", async () => {

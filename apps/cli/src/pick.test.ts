@@ -50,7 +50,7 @@ function info(dirId: string, task: string | undefined, over: Partial<RepodirInfo
     state: null,
     problems: [],
     git: { branch: "main", dirty: false, unpushed: 0, unpushedBranches: [], hasUpstream: true, stashes: 0 },
-    session: { active: false, lastActivity: null, transcripts: 0 },
+    session: { active: false, lastActivity: null, transcripts: 0, sessionIds: [] },
     processes: [],
     ...over,
   };
