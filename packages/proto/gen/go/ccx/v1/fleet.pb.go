@@ -139,8 +139,9 @@ type SessionKey struct {
 	Machine   string                 `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
 	User      string                 `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
 	SessionId string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// ListSessions は必ず埋める。UNSPECIFIED で届いた鍵は、この欄より前の送り手が置いた
-	// Claude Code のものとして読む。
+	// ListSessions は id の形から埋め、どの agent とも分からない id は UNSPECIFIED のまま返す。
+	// RequestResume に UNSPECIFIED で届いた鍵は、この欄より前の送り手が置いた Claude Code の
+	// ものとして読む。
 	Agent         AgentKind `protobuf:"varint,4,opt,name=agent,proto3,enum=ccx.v1.AgentKind" json:"agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

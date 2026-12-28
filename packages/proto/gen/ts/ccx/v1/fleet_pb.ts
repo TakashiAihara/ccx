@@ -46,8 +46,9 @@ export type SessionKey = Message<"ccx.v1.SessionKey"> & {
   sessionId: string;
 
   /**
-   * ListSessions は必ず埋める。UNSPECIFIED で届いた鍵は、この欄より前の送り手が置いた
-   * Claude Code のものとして読む。
+   * ListSessions は id の形から埋め、どの agent とも分からない id は UNSPECIFIED のまま返す。
+   * RequestResume に UNSPECIFIED で届いた鍵は、この欄より前の送り手が置いた Claude Code の
+   * ものとして読む。
    *
    * @generated from field: ccx.v1.AgentKind agent = 4;
    */

@@ -134,6 +134,7 @@ export function markDigested(tx: Pick<Db, "run">): void {
  * 全部を作るのはこの表を足した版を初めて起動したときで、その間 center は応答しない
  */
 export function buildSessionDigest(sqlite: Database, tx: Pick<Db, "run">, keys?: SessionKey[]): void {
+  if (keys?.length === 0) return;
   const only = keys ? `AND (machine, os_user, session_id) IN (VALUES ${keys.map(() => "(?, ?, ?)").join(", ")})` : "";
   // 単項の + は hook の索引を選ばせないため。keys があるときにそちらを使うと、数件の session のために全部の会話の event を読む
   const hook = keys ? "+hook_event_name" : "hook_event_name";

@@ -124,7 +124,11 @@ export const UI_SCRIPT = String.raw`(() => {
   }
 
   // the ccx-agent counts only Claude Code processes as running, and only a Claude Code session can be opened
-  const agentName = (k) => (k.agent === "AGENT_KIND_DEVIN" ? "Devin" : "");
+  function cannotOpen(agent) {
+    if (agent === "AGENT_KIND_CLAUDE_CODE") return "";
+    if (agent === "AGENT_KIND_DEVIN") return "ccx cannot tell whether a Devin session is running, and cannot open one yet";
+    return "the id is not one of a known agent, so ccx cannot open this session";
+  }
 
   function showGate(msg) {
     newGen();
@@ -198,13 +202,14 @@ export const UI_SCRIPT = String.raw`(() => {
     const latest = requests.find((r) => rowKey(r.key) === rk && !(msOf(r.requestedAt) < msOf(s.lastSeen)));
     const status = latest ? statusOf(latest) : { text: "", open: true };
     const err = rowErr.get(rk) || "";
-    const agent = agentName(s.key);
-    const note = agent ? "ccx cannot tell whether a " + agent + " session is running, and cannot open one yet" : err || status.text;
+    const agent = s.key.agent === "AGENT_KIND_DEVIN" ? "Devin" : "";
+    const refusal = cannotOpen(s.key.agent);
+    const note = refusal || err || status.text;
     const d = s.digest || {};
     row.s = s;
     row.note.textContent = note;
     row.note.hidden = !note;
-    row.btn.disabled = agent !== "" || busy.has(rk) || !status.open;
+    row.btn.disabled = refusal !== "" || busy.has(rk) || !status.open;
     row.name.textContent = st.label || "-";
     setTalk(row.asked, d.firstPrompt || "");
     setTalk(row.answer, d.lastReply || "");

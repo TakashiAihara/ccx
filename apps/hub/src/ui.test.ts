@@ -146,6 +146,13 @@ test("a listed session carries what was asked, the last answer and its agent, in
   const { script } = await pageScript();
   for (const name of ["d.firstPrompt", "d.lastReply", "d.turns", "d.lastTalked", '"AGENT_KIND_DEVIN"']) expect(script).toContain(name);
 
+  // Open is for Claude Code only. proto3 JSON leaves out an unspecified kind
+  const src = /function cannotOpen\(agent\) \{[\s\S]*?\n  \}/.exec(script)![0];
+  const cannotOpen = new Function(`return (${src})`)() as (agent?: string) => string;
+  expect(cannotOpen("AGENT_KIND_CLAUDE_CODE")).toBe("");
+  expect(cannotOpen("AGENT_KIND_DEVIN")).toContain("Devin");
+  expect(cannotOpen(undefined)).toContain("cannot open");
+
   // the page never offers Open for a Devin session, and the center refuses one anyway
   const refused = await rpc("ccx.v1.ResumeService/RequestResume", { key: { machine: "m1", user: "u1", sessionId: id, agent: "AGENT_KIND_DEVIN" } }, TOKEN);
   expect(refused.status).toBe(400);

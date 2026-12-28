@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { AgentKind } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 
 import { openDb, type Db } from "./db/open.ts";
-import { agentKindOf, EXCERPT_CHARS, talkOf } from "./digest.ts";
+import { agentKindOf, buildSessionDigest, EXCERPT_CHARS, talkOf } from "./digest.ts";
 import { ingest, listSessions, type IncomingEvent } from "./store.ts";
 
 const BEAT = '<channel source="ccx" kind="heartbeat">\nheartbeat\n</channel>';
@@ -164,6 +164,12 @@ describe("events からの作り直し", () => {
       expect(b.$client.query("SELECT last_event_rowid AS n FROM session_digest_mark").get()).toEqual({ n: 5 });
       b.$client.close();
     });
+  });
+
+  test("0 件を渡せば何もしない", () => {
+    ingest(db, [asked(100, "first")]);
+    buildSessionDigest(db.$client, db, []);
+    expect(digestOf(db)!.firstPrompt).toBe("first");
   });
 
   test("ingest は目印を末尾まで進めるので、次に開いても作り直さない", () => {
