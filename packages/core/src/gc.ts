@@ -30,8 +30,9 @@ export function blockers(info: RepodirInfo): string[] {
   else if (info.git.unpushed > 0) out.push(`${info.git.unpushed} unpushed commit(s)`);
   if (info.git.unpushedBranches === null) out.push("cannot determine whether other local branches are pushed");
   else {
-    // 中身が上流に入ったと確かめたものだけ除く。まだ確かめていない (landed が無い) ものは止める
-    const lost = info.git.unpushedBranches.filter((b) => !b.landed?.landed);
+    // 中身が上流に入ったと確かめたものだけ除く。まだ確かめていない (landed が無い) ものは止める。
+    // 今のブランチは、入っていても止める (unpushed > 0 と同じ扱い。ローカルのブランチを upstream にしているとこちらに出る)
+    const lost = info.git.unpushedBranches.filter((b) => !b.landed?.landed || b.branch === info.git.branch);
     if (lost.length > 0) out.push(`unpushed commit(s) on local branch(es): ${lost.map((b) => `${b.branch} (${b.commits})`).join(", ")}`);
   }
   if (info.git.stashes > 0) out.push(`${info.git.stashes} stash(es)`);

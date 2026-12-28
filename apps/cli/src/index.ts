@@ -249,8 +249,8 @@ repodir
     for (const c of p.keep) {
       const l = landed.get(c.info.dirId);
       const notes = l ? [landedNote(c.info.git.branch ?? "HEAD", l)] : [];
-      // 他のブランチは、残す理由になったもの (入っていないもの) だけ添える
-      for (const b of c.info.git.unpushedBranches ?? []) if (b.landed && !b.landed.landed) notes.push(landedNote(b.branch, b.landed));
+      // 残す理由になったもの (入っていないものと、今のブランチ) だけ添える
+      for (const b of c.info.git.unpushedBranches ?? []) if (b.landed && (!b.landed.landed || b.branch === c.info.git.branch)) notes.push(landedNote(b.branch, b.landed));
       console.error(`keep    ${c.info.dirId}  ${c.blockers.join("; ")}${notes.map((n) => ` (${n})`).join("")}`);
     }
     for (const c of p.remove) {

@@ -246,6 +246,16 @@ describe("squash merge 済みのブランチは回収を妨げない (#370)", ()
     expect(await git(["log", "-1", "--format=%s", "feat/late"], mixed.path)).toBe("work on feat/late");
   });
 
+  test("今のブランチは、ローカルのブランチを upstream にしていて中身が上流に入っていても残す", async () => {
+    const r = await createRepodir(cfg, spec(), {}, "0.1.0");
+    await commitOn(r.path, "feat/base", { "stacked.txt": "stacked\n" });
+    await git(["switch", "--quiet", "--track", "-c", "feat/top", "feat/base"], r.path);
+    await landOnMain({ "stacked.txt": "stacked\n" });
+
+    const p = await plan([find(await scanRepodirs(cfg), r.path)], { checkBranches: (i) => checkBranches(cfg, i) });
+    expect(p.keep.map((c) => c.blockers)).toEqual([["unpushed commit(s) on local branch(es): feat/top (1)"]]);
+  });
+
   test("他の理由で残るものは、履歴を歩いてまで確かめない", async () => {
     const r = await createRepodir(cfg, spec(), {}, "0.1.0");
     await commitOn(r.path, "feat/x", { "x.txt": "x\n" });

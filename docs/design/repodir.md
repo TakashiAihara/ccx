@@ -249,8 +249,8 @@ squash-merges, every finished branch looks unpushed forever, so a branch other t
 stops blocking once its *content* is found upstream (#220): the same patches, the same file contents
 after the branch point, or no difference left from the branch point (work committed and then reverted
 on that branch counts as this). That is decided from the repodir's remote refs and the mirror as they are; `gc`
-does not fetch, so a merge the mirror has not seen yet keeps the repodir. Commits the
-current branch has beyond its upstream always block; the dry run says whether their content is upstream.
+does not fetch, so a merge the mirror has not seen yet keeps the repodir. Unpushed
+commits on the current branch always block; the dry run says whether their content is upstream.
 
 When `goal` is set, closure can also be detected rather than merely permitted: a closed issue or a
 merged PR means the work is done and the directory is a candidate for removal.
