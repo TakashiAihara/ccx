@@ -179,10 +179,9 @@ export const ddl = [
   sql`CREATE INDEX IF NOT EXISTS events_machine_time_idx ON events (machine, os_user, received_at_ms)`,
   sql`CREATE INDEX IF NOT EXISTS events_hook_idx ON events (hook_event_name, received_at_ms)`,
   sql`CREATE INDEX IF NOT EXISTS events_time_idx ON events (received_at_ms)`,
-  // ListSessions が session ごとに宣言状態の event だけを引く (store.ts の latestStates)。これが無いと events_session_idx で
-  // session の hook event を全部たどり、producer を見るために行本体を読む。stoppedOnly (全 session、約 2,000) で 1 回 2.2 GB
-  // 読んでいた (#307)。宣言状態の行だけを持つ部分 index にして、hook の event を数える他の計画に選ばれないようにする (#340)。
-  // 部分 index は問い合わせの側にも同じリテラルが要るので、latestStates は producer を埋め込みで書く
+  // session_state を作るときに宣言状態の event だけを引く (state.ts)。これが無いと events を全部読む。宣言状態の行だけを持つ
+  // 部分 index にして、hook の event を数える他の計画に選ばれないようにする (#340)。部分 index は問い合わせの側にも同じ
+  // リテラルが要るので、state.ts は producer を埋め込みで書く
   sql`DROP INDEX IF EXISTS events_producer_session_idx`,
   sql.raw(`CREATE INDEX IF NOT EXISTS events_state_session_idx ON events (machine, os_user, session_id) WHERE producer = ${Producer.CCX_SESSION_STATE}`),
   sql`
@@ -258,7 +257,9 @@ export const ddl = [
       PRIMARY KEY (machine, os_user, session_id)
     )
   `,
-  sql`CREATE INDEX IF NOT EXISTS session_summary_last_seen_idx ON session_summary (last_seen_ms)`,
+  // 一覧の並び (store.ts の listSessions の ORDER BY) そのもの。並べ直しが要らないので、LIMIT の分だけ読んで止まれる (#270)
+  sql`DROP INDEX IF EXISTS session_summary_last_seen_idx`,
+  sql`CREATE INDEX IF NOT EXISTS session_summary_order_idx ON session_summary (last_seen_ms DESC, machine, os_user, session_id)`,
   // session_summary が events のどこまでを数えたか (events の rowid)。ingest が同じトランザクションで進める。
   // これより後の行は ingest を通らずに入ったもの (戻した古い版の center が書いた等) なので、起動時に数え足す (#340)。
   // 行が無ければ session_summary を events から作り直す
@@ -288,10 +289,31 @@ export const ddl = [
       PRIMARY KEY (machine, os_user, agent, session_id)
     )
   `,
-  // session_digest が events のどこまでを写したか。session_summary_mark と分けるのは、session_digest を知らない版の center が
-  // 書いた行を見つけるため (その版は session_summary_mark を末尾まで進めてしまう)
+  // session_digest が events のどこまでを写したか。写しごとに目印を分ける理由は mark.ts
   sql`
     CREATE TABLE IF NOT EXISTS session_digest_mark (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      last_event_rowid INTEGER NOT NULL
+    )
+  `,
+  // session ごとに最新の宣言状態 1 件 (state.ts)。一覧の絞り込みと検索を SQL で済ませ、LIMIT を効かせるため (#270)。
+  // これが無い間は、stopped_only のたびに全 session の宣言状態を events から読んで JS で絞っていた
+  sql`
+    CREATE TABLE IF NOT EXISTS session_state (
+      machine TEXT NOT NULL,
+      os_user TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      rev REAL NOT NULL,
+      archived INTEGER NOT NULL,
+      label TEXT NOT NULL,
+      task TEXT NOT NULL,
+      role TEXT NOT NULL,
+      metadata TEXT NOT NULL,
+      PRIMARY KEY (machine, os_user, session_id)
+    )
+  `,
+  sql`
+    CREATE TABLE IF NOT EXISTS session_state_mark (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       last_event_rowid INTEGER NOT NULL
     )

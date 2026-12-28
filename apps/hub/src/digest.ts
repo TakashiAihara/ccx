@@ -115,18 +115,6 @@ export function digest(tx: Pick<Db, "run">, e: HookEvent): void {
   `);
 }
 
-/** 目印が events の末尾に居るか。居ないときに進めてはいけない理由は ingest (store.ts) と同じ */
-export function isDigestAtTail(tx: Pick<Db, "all">): boolean {
-  return tx.all<{ ok: number }>(sql`SELECT (SELECT last_event_rowid FROM session_digest_mark WHERE id = 1) = (SELECT coalesce(max(rowid), 0) FROM events) AS ok`)[0]?.ok === 1;
-}
-
-export function markDigested(tx: Pick<Db, "run">): void {
-  tx.run(sql`
-    INSERT INTO session_digest_mark (id, last_event_rowid) VALUES (1, (SELECT coalesce(max(rowid), 0) FROM events))
-    ON CONFLICT (id) DO UPDATE SET last_event_rowid = excluded.last_event_rowid
-  `);
-}
-
 /**
  * session_digest を events から作り直す。keys を渡せばその session だけ、省けば全部。
  *
@@ -151,15 +139,4 @@ export function buildSessionDigest(sqlite: Database, tx: Pick<Db, "run">, keys?:
     // 派生列でなく payload から読み直した id を使うので、読めない payload はここで落ちる
     if (d.sessionId !== "") digest(tx, { ...d, machine: r.machine, user: r.os_user, seq: r.seq, receivedAtMs: r.received_at_ms });
   }
-}
-
-/** 渡した session と同じ順で返す。抜き書きの無い session は null */
-export function readDigests(db: Db, sessions: { machine: string; user: string; sessionId: string }[]): (SessionDigest | null)[] {
-  const find = db.$client.query<{ first_prompt: string; last_reply: string; turns: number; last_talked_ms: number }, [string, string, number, string]>(
-    "SELECT first_prompt, last_reply, turns, last_talked_ms FROM session_digest WHERE machine = ? AND os_user = ? AND agent = ? AND session_id = ?",
-  );
-  return sessions.map((s) => {
-    const r = find.get(s.machine, s.user, agentKindOf(s.sessionId), s.sessionId);
-    return r ? { firstPrompt: r.first_prompt, lastReply: r.last_reply, turns: r.turns, lastTalkedMs: r.last_talked_ms } : null;
-  });
 }

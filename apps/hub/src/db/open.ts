@@ -4,8 +4,9 @@ import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
 import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 
-import { buildSessionDigest, markDigested } from "../digest.ts";
-import { markSummarized } from "../store.ts";
+import { buildSessionDigest } from "../digest.ts";
+import { catchUpSessionState } from "../state.ts";
+import { moveToEnd, readMark } from "./mark.ts";
 import * as schema from "./schema.ts";
 
 export type Db = BunSQLiteDatabase<typeof schema> & { $client: Database };
@@ -42,14 +43,16 @@ export function openDb(path: string): Db {
     (tx) => {
       const hadSummary = sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_summary'").get() !== null;
       for (const stmt of schema.ddl) tx.run(stmt);
-      const mark = sqlite.query("SELECT last_event_rowid AS n FROM session_summary_mark WHERE id = 1").get() as { n: number } | null;
-      if (!hadSummary || mark === null) buildSessionSummary(tx);
-      else catchUpSessionSummary(sqlite, tx, mark.n);
-      markSummarized(tx);
-      const digested = sqlite.query("SELECT last_event_rowid AS n FROM session_digest_mark WHERE id = 1").get() as { n: number } | null;
+      const summarized = readMark(tx, "session_summary_mark");
+      if (!hadSummary || summarized === null) buildSessionSummary(tx);
+      else catchUpSessionSummary(sqlite, tx, summarized);
+      moveToEnd(tx, "session_summary_mark");
+      const digested = readMark(tx, "session_digest_mark");
       if (digested === null) buildSessionDigest(sqlite, tx);
-      else for (const keys of keysAfter(sqlite, digested.n)) buildSessionDigest(sqlite, tx, keys);
-      markDigested(tx);
+      else for (const keys of keysAfter(sqlite, digested)) buildSessionDigest(sqlite, tx, keys);
+      moveToEnd(tx, "session_digest_mark");
+      catchUpSessionState(sqlite, tx, readMark(tx, "session_state_mark") ?? 0);
+      moveToEnd(tx, "session_state_mark");
     },
     { behavior: "immediate" },
   );
