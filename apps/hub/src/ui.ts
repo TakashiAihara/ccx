@@ -296,8 +296,9 @@ export const UI_SCRIPT = String.raw`(() => {
     renderRecent();
   }
 
-  // the newest count rows that match, over as many answers as that takes
-  async function readList(query, count) {
+  // the newest count rows that match, over as many answers as that takes. Stops early once current() is
+  // false, since load() drops what was read then
+  async function readList(query, count, current) {
     const out = [];
     let pageToken = "";
     for (;;) {
@@ -305,7 +306,7 @@ export const UI_SCRIPT = String.raw`(() => {
       const data = await rpc("/ccx.v1.FleetService/ListSessions", { stoppedOnly: true, includeUnknown: true, query, limit, pageToken });
       out.push(...(data.sessions || []));
       pageToken = data.nextPageToken || "";
-      if (!pageToken || out.length >= count) return { sessions: out, total: data.totalSize || 0, more: pageToken !== "" };
+      if (!pageToken || out.length >= count || !current()) return { sessions: out, total: data.totalSize || 0, more: pageToken !== "" };
     }
   }
 
@@ -325,7 +326,7 @@ export const UI_SCRIPT = String.raw`(() => {
       listMsg.textContent = "loading...";
     }
     try {
-      const data = await readList(query, count);
+      const data = await readList(query, count, () => g === gen && query === search.value.trim());
       if (g !== gen) return;
       // the search changed while this one was read: its rows are not what the box says any more
       if (query !== search.value.trim()) {

@@ -137,6 +137,22 @@ test("more rows than one answer holds are read over several, each from where the
   ]);
 });
 
+test("a search stops a long read after the answer in hand", async () => {
+  answer = center(5000);
+  await open();
+  for (let i = 0; i < 9; i++) ids.more!.fire("click");
+  await settle();
+  let release = () => {};
+  answer = (r) => (r.query === "" ? new Promise((ok) => (release = () => ok(center(5000)(r)))) : center(3)(r));
+  ids.more!.fire("click");
+  await type("x");
+  const before = asked.length;
+  release();
+  await settle();
+  expect(asked.slice(before).map((r) => r.query)).toEqual(["x"]);
+  expect(shown()).toBe(3);
+});
+
 test("the search goes to the center and starts again from one page", async () => {
   answer = center(250);
   await open();
