@@ -43,8 +43,8 @@ async function candidates(path: string, baseBranch?: string): Promise<{ name: st
 }
 
 export type LandedOptions = {
-  /** 調べるローカルブランチ (#370)。無ければ HEAD */
-  branch?: string;
+  /** 調べるローカルブランチと、その先の commit (#370)。無ければ HEAD。名前は表示用で、見るのは tip */
+  branch?: { branch: string; tip: string };
   /** repodir を作った起点ブランチ (ccx.json の baseBranch) */
   baseBranch?: string;
   /**
@@ -59,9 +59,9 @@ export async function unpushedLanded(path: string, opts: LandedOptions = {}): Pr
   const refs = await candidates(path, baseBranch);
   if (refs.length === 0) return { landed: false, how: "no remote branch to compare with", missing: [] };
 
-  const name = opts.branch ?? "HEAD";
-  // 以降はすべて commit で指す。ブランチ名のままだと、同じ名前の tag やファイルと取り違えうる
-  const head = await git(["rev-parse", "--verify", opts.branch === undefined ? "HEAD" : `refs/heads/${opts.branch}`], path);
+  const name = opts.branch?.branch ?? "HEAD";
+  // 以降はすべて commit で指す。ブランチ名だと、同じ名前の tag やファイルと取り違えうるうえ、走査の後に動きうる
+  const head = opts.branch?.tip ?? (await git(["rev-parse", "--verify", "HEAD"], path));
   for (const ref of refs) {
     // 比べる ref だけを見る。別の remote ブランチ (origin/wip 等) に push してあるのは、入ったのではない
     if (ref.commit === head) return { landed: true, how: `${ref.name} is at ${name}` };

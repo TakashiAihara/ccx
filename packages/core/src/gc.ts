@@ -14,7 +14,7 @@ import type { Config } from "./config.ts";
 import { defaultBranch } from "./git.ts";
 import { unpushedLanded, type Landed } from "./landed.ts";
 import { mirrorPath } from "./mirror.ts";
-import { rereadRepodir, type RepodirInfo } from "./scan.ts";
+import { rereadRepodir, type RepodirInfo, type UnpushedBranch } from "./scan.ts";
 
 /** 削除してはいけない理由。空なら削除して安全。 */
 export function blockers(info: RepodirInfo): string[] {
@@ -41,7 +41,7 @@ export function blockers(info: RepodirInfo): string[] {
 }
 
 /** 未 push の commit の中身が上流に入っているか (#220)。branch が無ければ HEAD。調べられなければ「入っていない」 */
-export async function checkLanded(cfg: Config, info: RepodirInfo, branch?: string): Promise<Landed> {
+export async function checkLanded(cfg: Config, info: RepodirInfo, branch?: UnpushedBranch): Promise<Landed> {
   try {
     const mirror = mirrorPath(cfg, info.spec);
     const head = await defaultBranch(mirror).catch(() => "");
@@ -61,7 +61,7 @@ export async function checkLanded(cfg: Config, info: RepodirInfo, branch?: strin
  * 1 ブランチずつ: 履歴を歩く git を同時に走らせない
  */
 export async function checkBranches(cfg: Config, info: RepodirInfo): Promise<void> {
-  for (const b of info.git.unpushedBranches ?? []) b.landed ??= await checkLanded(cfg, info, b.branch);
+  for (const b of info.git.unpushedBranches ?? []) b.landed ??= await checkLanded(cfg, info, b);
 }
 
 export const isSafeToRemove = (info: RepodirInfo) => blockers(info).length === 0;

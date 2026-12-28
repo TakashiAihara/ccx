@@ -29,6 +29,8 @@ async function commit(dir: string, files: Record<string, string | null>, msg: st
   await git(["commit", "--quiet", "-m", msg], dir);
 }
 
+const tipOf = async (dir: string, branch: string) => ({ branch, tip: await git(["rev-parse", `refs/heads/${branch}`], dir) });
+
 /** 別の clone から main に入れて push する (squash merge の代わり) */
 async function landOnMain(files: Record<string, string | null>): Promise<void> {
   await git(["pull", "--quiet", "--ff-only"], other);
@@ -246,8 +248,8 @@ describe("unpushedLanded (#220)", () => {
     await git(["tag", "wip", "main"], w);
     await landOnMain({ "done.txt": "done\n" });
     await git(["fetch", "--quiet"], w);
-    expect(await unpushedLanded(w, { branch: "done" })).toEqual({ landed: true, how: "every commit's patch is in origin/main" });
-    expect(await unpushedLanded(w, { branch: "wip" })).toEqual({ landed: false, how: "not in origin/main", missing: ["wip.txt"] });
+    expect(await unpushedLanded(w, { branch: await tipOf(w, "done") })).toEqual({ landed: true, how: "every commit's patch is in origin/main" });
+    expect(await unpushedLanded(w, { branch: await tipOf(w, "wip") })).toEqual({ landed: false, how: "not in origin/main", missing: ["wip.txt"] });
   });
 
   test("a new file whose name starts with a space is not mistaken for a deleted one (#370)", async () => {
@@ -284,12 +286,12 @@ describe("unpushedLanded (#220)", () => {
     await landOnMain({ "i.tsx": "page\n", "page/index.tsx": "page\n" });
     await landOnMain({ "page/index.tsx": null });
     await git(["fetch", "--quiet"], w);
-    expect(await unpushedLanded(w, { branch: "glob" })).toEqual({ landed: false, how: "not in origin/main", missing: ["[id].tsx"] });
-    expect(await unpushedLanded(w, { branch: "dir" })).toEqual({ landed: false, how: "not in origin/main", missing: ["page"] });
+    expect(await unpushedLanded(w, { branch: await tipOf(w, "glob") })).toEqual({ landed: false, how: "not in origin/main", missing: ["[id].tsx"] });
+    expect(await unpushedLanded(w, { branch: await tipOf(w, "dir") })).toEqual({ landed: false, how: "not in origin/main", missing: ["page"] });
 
     await landOnMain({ "[id].tsx": "page\n", page: "page\n", "z.txt": "z\n" });
     await git(["fetch", "--quiet"], w);
-    expect((await unpushedLanded(w, { branch: "glob" })).landed).toBe(true);
+    expect((await unpushedLanded(w, { branch: await tipOf(w, "glob") })).landed).toBe(true);
   });
 
   test("a tag named like the compared ref is not compared with, here or in the mirror (#370)", async () => {
