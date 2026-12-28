@@ -44,6 +44,7 @@ export async function markRemote(o: {
 export function tellMark(r: MarkRequest): { line: string; failed: boolean } {
   const where = `${r.key?.sessionId} on ${r.key?.machine}`;
   const what = `archived ${r.off ? "off" : "on"}`;
+  if (!r.finishedAt && r.claimedAt) return { line: `${what}  ${where}: that machine's ccx-agent has taken it and has not answered yet`, failed: false };
   if (!r.finishedAt) return { line: `${what}  ${where}: waiting on the center until that machine's ccx-agent takes it`, failed: false };
   if (r.outcome === MarkOutcome.DONE) return { line: `${what}  ${where}`, failed: false };
   return { line: `(${where}: not written: ${r.detail})`, failed: true };

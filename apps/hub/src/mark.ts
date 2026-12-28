@@ -75,10 +75,12 @@ export function markImpl(db: Db, now: () => number, agentToken?: string): Servic
           const last = unfinished(tx, key.machine, key.user, eq(markRequests.sessionId, sessionId), eq(markRequests.mark, req.mark)).at(-1);
           if (last && running(last, nowMs)) {
             // 実行中のものと同じ内容なら足さない。逆なら、それが終わった後に渡す依頼として下で足す
-            if (last.off === req.off) return { request: toRequest(last), waiting: false };
+            // claim_token は取った agent だけが知っていればよい
+            if (last.off === req.off) return { request: { ...toRequest(last), claimToken: "" }, waiting: false };
           } else if (last) {
             // まだ付いていない依頼は、後から言われたほうだけを残す。requested_at も今にする: 前に置いてから今までに
-            // 使われた session でも、今また「終わり」と言われたなら付ける
+            // 使われた session でも、今また「終わり」と言われたなら付ける。その前の依頼が実行中で内容が同じでも、こちらは
+            // 消さない: 実行中のほうは前の時刻で断られるかもしれず、2 度付けても困らない
             const next = { off: req.off, requestedAtMs: nowMs, claimedAtMs: null, claimToken: "" };
             tx.update(markRequests).set(next).where(eq(markRequests.id, last.id)).run();
             return { request: toRequest({ ...last, ...next }), waiting: true };

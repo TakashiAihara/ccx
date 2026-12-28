@@ -82,7 +82,7 @@ test("取られる前に取り消すと、その依頼が外す依頼に変わ�
 test("実行中の依頼と同じ内容はそれを返し、逆の内容は、それが終わるまで渡さない", async () => {
   await ask();
   const on = (await claim())!;
-  expect((await ask()).id).toBe(on.id);
+  expect(await ask()).toMatchObject({ id: on.id, claimToken: "" });
   const off = await ask(A, true);
   expect(off.id).not.toBe(on.id);
   // 別の session の依頼は待たせない
@@ -91,6 +91,20 @@ test("実行中の依頼と同じ内容はそれを返し、逆の内容は、�
   expect(await claim()).toBeUndefined();
   await finish(on);
   expect(await claim()).toMatchObject({ id: off.id, off: true });
+});
+
+test("実行中のあいだに外す・付けると言い直しても、残るのは最後の内容の依頼 1 件", async () => {
+  await ask();
+  const running = (await claim())!;
+  const off = await ask(A, true);
+  now += 1000;
+  expect(await ask()).toMatchObject({ id: off.id, off: false });
+  await finish(running, MarkOutcome.FAILED, "used since");
+  const last = (await claim())!;
+  expect(last).toMatchObject({ id: off.id, off: false });
+  expect(Number(last.requestedAt!.seconds)).toBe(T0 / 1000 + 1);
+  await finish(last);
+  expect(await claim()).toBeUndefined();
 });
 
 test("取ったまま落ちた agent の依頼は、180 秒後に置かれた順のまま取り直せて、古い結果は断る", async () => {

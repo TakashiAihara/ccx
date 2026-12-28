@@ -281,7 +281,7 @@ test("a mark that failed, or that the center refused, says why and can be asked 
 });
 
 test("a mark that has waited for long does not keep the page asking every 2 s", async () => {
-  marks = [{ id: "a", key: { machine: "m1", user: "u", sessionId: "6" }, mark: "SESSION_MARK_ARCHIVED", requestedAt: "2026-12-28T01:00:00Z" }];
+  marks = [{ id: "a", key: { machine: "m1", user: "u", sessionId: "6" }, mark: "SESSION_MARK_ARCHIVED", requestedAt: new Date(Date.now() - 120_000).toISOString() }];
   requests = [];
   await open();
   expect(timers.map((t) => t.ms)).toEqual([30000]);

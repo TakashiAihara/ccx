@@ -16,7 +16,7 @@ import { createApp } from "@ccx/hub/src/server.ts";
 import { MarkOutcome, MarkService } from "@ccx/proto/ccx/v1/mark_pb.ts";
 
 import { centerTransport } from "./fleet.ts";
-import { markRemote } from "./mark-remote.ts";
+import { markRemote, tellMark } from "./mark-remote.ts";
 
 const CLI = join(import.meta.dir, "index.ts");
 const A = "0f9a1b2c-3d4e-4f60-8a7b-9c0d1e2f3a4b";
@@ -91,7 +91,10 @@ test("相手が付けなかったら、その理由と exit 1。他の id は続
 test("マシンが取りに来なければ、待っている依頼をそのまま返す (依頼は center に残る)", async () => {
   const r = await markRemote({ center: agent, key: { machine: "away", user: "dev", sessionId: A }, off: false, waitMs: 30, pollMs: 5 });
   expect(r.finishedAt).toBeUndefined();
-  expect((await agent.claimMark({ machine: "away", user: "dev" })).request?.id).toBe(r.id);
+  expect(tellMark(r)).toEqual({ line: `archived on  ${A} on away: waiting on the center until that machine's ccx-agent takes it`, failed: false });
+  const taken = (await agent.claimMark({ machine: "away", user: "dev" })).request!;
+  expect(taken.id).toBe(r.id);
+  expect(tellMark(taken).line).toContain("has taken it");
 });
 
 test("別のマシンには、完全な id と archived だけを頼める", async () => {
