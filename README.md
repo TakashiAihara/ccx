@@ -153,6 +153,7 @@ transcripts and the store.
 ccx session mark archived     # this session (CLAUDE_CODE_SESSION_ID); or give an id / unique prefix
 ccx session mark archived --off <id>
 ccx session mark archived <id> <id> …   # mark, label, task and role take any number of ids; one that fails is said on stderr, the rest are written, exit 1
+ccx session mark archived <id> -m d1    # have that machine's ccx-agent do it, through the center; waits there while the machine is off (full ids only)
 ccx session pin [id...]       # keep ccx-agent from reclaiming this session when it goes idle; --off to allow it again
 ccx session label "scope｜step"
 ccx session task "kaneo ccx#1"
@@ -213,7 +214,7 @@ may be open; the message says whether any `ccx-agent` took it — or that it exp
 ten minutes it is never opened, taken but unanswered it may have been. `1` and `4` are the other machine's own
 `ccx session resume` exit codes, with
 its stderr. The center's page at `http://<center>:8791/ui` shows the same list, with an Open
-button per session (it asks for the center's token once). The token stays in the browser's localStorage, and the center speaks plain http, so use the page only inside the LAN. Anyone holding the center's token can open
+button and a Done button (`mark archived` on that session's machine) per session (it asks for the center's token once). The token stays in the browser's localStorage, and the center speaks plain http, so use the page only inside the LAN. Anyone holding the center's token can open
 a stopped session on any machine and any user: the request carries only the id, `--force` and
 `--wait`, and what runs there is that machine's own resume command.
 

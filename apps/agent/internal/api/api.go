@@ -78,8 +78,8 @@ type Server struct {
 	// know this host's CLAUDE_CONFIG_DIR, and honouring it would let any token
 	// holder point the agent's reads at any directory.
 	Remote bool
-	// Waker wakes the concerns that claim work from the center: resume and the
-	// message relay. nil when both are off, and then the Wake RPC says so.
+	// Waker wakes the concerns that claim work from the center: resume, mark and
+	// the message relay. nil when all are off, and then the Wake RPC says so.
 	Waker interface{ Wake() }
 	// Messages answers MessageService on the unix socket. It writes into other
 	// sessions, so the TCP side never serves it (message.proto). nil leaves it off.

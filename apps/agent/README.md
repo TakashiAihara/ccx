@@ -30,6 +30,10 @@ same way when built. `internal/concern` is the interface; `internal/collect` and
 `internal/heartbeat` are modules.
 A ccx-agent with every concern off is a valid state.
 
+Two more run without a toggle whenever collect does, the hub is http(s) and a `ccx` CLI is found:
+resume (reports what runs here and opens the sessions the center asks for, `docs/design/resume.md`) and
+mark (runs `ccx session mark` for the marks asked for from elsewhere, `docs/design/session-state.md`).
+
 Live transcript (`livetranscript`) needs collect: collect's hook events are what
 say which sessions are running. Its toggle is in the configuration table below.
 
@@ -223,7 +227,7 @@ it simply has no center to forward to.
 | live transcript on/off | `CCX_TRANSCRIPT_LIVE` | — | `[transcript] live` | on (only with an http(s) hub) |
 | a send says where it came from (repo, branch, cwd, session, label, role, the msg_id it answers) | `CCX_MESSAGE_META` | — | `[message] meta` | on (`ccx msg send --no-meta` / the tool's `no_meta` for one send) |
 
-The wake address is where the center calls `Wake` on this agent when a new resume request arrives. It is separate from `[api] listen`, since the address the center reaches may not be the one the agent binds. Unset, the agent is only polled. Waking also needs `[api] listen` and the API token (the same value as the center's `CCX_CENTER_AGENT_TOKEN`). If either is missing, the agent does not report the address and logs the reason, so the center keeps only polling it.
+The wake address is where the center calls `Wake` on this agent when a new resume, mark or message request arrives. It is separate from `[api] listen`, since the address the center reaches may not be the one the agent binds. Unset, the agent is only polled. Waking also needs `[api] listen` and the API token (the same value as the center's `CCX_CENTER_AGENT_TOKEN`). If either is missing, the agent does not report the address and logs the reason, so the center keeps only polling it.
 
 Toggle values accept `1/true/on/yes` and `0/false/off/no`.
 

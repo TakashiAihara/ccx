@@ -12,6 +12,9 @@ export const UI_SCRIPT = String.raw`(() => {
   const RECENT_LIMIT = 50;
   const PENDING_MS = 2000;
   const REFRESH_MS = 30000;
+  // a mark waits for as long as its machine is away, so only a fresh one is worth watching closely
+  const MARK_WATCH_MS = 60000;
+  const MAX_MARKS = 1000;
 
   const $ = (id) => document.getElementById(id);
   const gate = $("gate");
@@ -32,6 +35,8 @@ export const UI_SCRIPT = String.raw`(() => {
   const busy = new Set();
   let sessions = [];
   let requests = [];
+  // the requests to mark a session as done (archived) or to take that back
+  let marks = [];
   // how many rows the person asked for: PAGE, and PAGE more per press of "Show more"
   let want = PAGE;
   // labels seen so far, so that a request keeps its label when a search takes its session off the list
@@ -107,6 +112,17 @@ export const UI_SCRIPT = String.raw`(() => {
     return { text: "requested, waiting for the ccx-agent on " + r.key.machine, open: false };
   }
 
+  // the text for one mark request, and whether Done may be pressed for its session
+  function markStatusOf(m) {
+    if (!m.finishedAt) {
+      const what = m.off ? "undoing done" : "done";
+      const text = m.claimedAt ? what + ": taken by the ccx-agent" : what + ": waiting for the ccx-agent on " + m.key.machine;
+      return { text, done: Boolean(m.off) };
+    }
+    if (m.outcome === "MARK_OUTCOME_FAILED") return { text: (m.off ? "not undone: " : "not marked done: ") + (m.detail || ""), done: true };
+    return { text: m.off ? "done was taken back" : "marked done", done: true };
+  }
+
   function td(text, cls) {
     const e = document.createElement("td");
     e.textContent = text;
@@ -179,6 +195,8 @@ export const UI_SCRIPT = String.raw`(() => {
     rows.textContent = "";
     sessions = [];
     requests = [];
+    marks = [];
+    recentById.clear();
     listMsg.textContent = "";
     reqMsg.textContent = "";
     render();
@@ -190,10 +208,15 @@ export const UI_SCRIPT = String.raw`(() => {
     row.btn.type = "button";
     row.btn.textContent = "Open";
     row.btn.addEventListener("click", () => openSession(row.s));
+    row.done = document.createElement("button");
+    row.done.type = "button";
+    row.done.textContent = "Done";
+    row.done.title = "mark this session as archived on its machine, which takes it off this list";
+    row.done.addEventListener("click", () => markSession(row.s.key, false));
     row.note = document.createElement("div");
     row.note.className = "state";
     const open = document.createElement("td");
-    open.append(row.btn, row.note);
+    open.append(row.btn, row.done, row.note);
     row.name = document.createElement("div");
     row.name.className = "name";
     row.asked = talkLine("asked");
@@ -217,17 +240,24 @@ export const UI_SCRIPT = String.raw`(() => {
     const st = s.state || {};
     // a request put before the session was last seen belongs to an earlier stop of it (the session
     // opened and ran since), so it no longer says anything about this row
-    const latest = requests.find((r) => rowKey(r.key) === rk && !(msOf(r.requestedAt) < msOf(s.lastSeen)));
+    const current = (r) => rowKey(r.key) === rk && !(msOf(r.requestedAt) < msOf(s.lastSeen));
+    const latest = requests.find(current);
     const status = latest ? statusOf(latest) : { text: "", open: true };
+    const mark = marks.find(current);
+    const marked = mark ? markStatusOf(mark) : { text: "", done: true };
+    // what was asked for last is what the row speaks of. A mark that went through takes the row off the list,
+    // so on a row that is still here it is the past (someone took it back since)
+    const markFirst = mark && mark.outcome !== "MARK_OUTCOME_DONE" && !(latest && msOf(latest.requestedAt) > msOf(mark.requestedAt));
     const err = rowErr.get(rk) || "";
     const agent = s.key.agent === "AGENT_KIND_DEVIN" ? "Devin" : "";
     const refusal = cannotOpen(s.key.agent, s.liveness, s.key.machine);
-    const note = refusal || err || status.text;
+    const note = err || (markFirst ? marked.text : refusal || status.text);
     const d = s.digest || {};
     row.s = s;
     row.note.textContent = note;
     row.note.hidden = !note;
     row.btn.disabled = refusal !== "" || busy.has(rk) || !status.open;
+    row.done.disabled = busy.has(rk) || !marked.done;
     row.name.textContent = st.label || "-";
     setTalk(row.asked, d.firstPrompt || "");
     setTalk(row.answer, d.lastReply || "");
@@ -263,32 +293,57 @@ export const UI_SCRIPT = String.raw`(() => {
     });
   }
 
+  // rows of "Recent requests" by request id, reused so that a redraw does not take a press of Undo away
+  const recentById = new Map();
+
+  function makeRecent(id) {
+    const row = { r: null, tr: document.createElement("tr"), text: document.createElement("div"), cells: ["wrap", "", "", "", ""].map((c) => td("", c)) };
+    row.undo = document.createElement("button");
+    row.undo.type = "button";
+    row.undo.textContent = "Undo";
+    row.undo.addEventListener("click", () => markSession(row.r.key, true));
+    const status = td("", "wrap");
+    status.append(row.text, row.undo);
+    row.tr.append(status, ...row.cells);
+    recentById.set(id, row);
+    return row;
+  }
+
   function renderRecent() {
-    recent.textContent = "";
-    if (!requests.length) {
+    const shown = [...requests, ...marks].sort((a, b) => msOf(b.requestedAt) - msOf(a.requestedAt)).slice(0, RECENT_LIMIT);
+    const ids = new Set(shown.map((r) => r.id));
+    for (const id of recentById.keys()) if (!ids.has(id)) recentById.delete(id);
+    const trs = shown.map((r) => {
+      const rk = rowKey(r.key);
+      const row = recentById.get(r.id) || makeRecent(r.id);
+      const isMark = marks.includes(r);
+      row.r = r;
+      row.text.textContent = isMark ? markStatusOf(r).text : statusOf(r).text;
+      // what ccx printed there, e.g. that the center did not hear of the mark
+      row.text.title = isMark ? r.detail || "" : "";
+      // only the newest mark of a session can be taken back, and one that failed set nothing
+      row.undo.hidden = !isMark || Boolean(r.off) || r.outcome === "MARK_OUTCOME_FAILED" || marks.find((m) => rowKey(m.key) === rk) !== r;
+      row.undo.disabled = busy.has(rk);
+      const [label, machine, user, sid, at] = row.cells;
+      label.textContent = labels.get(rk) || "-";
+      machine.textContent = r.key.machine;
+      user.textContent = r.key.user;
+      sid.textContent = r.key.sessionId.slice(0, 8);
+      sid.title = r.key.sessionId;
+      at.textContent = ago(r.requestedAt);
+      return row.tr;
+    });
+    if (!trs.length) {
       const none = td("no requests yet");
       none.colSpan = 6;
       const tr = document.createElement("tr");
       tr.append(none);
-      recent.append(tr);
-      return;
+      trs.push(tr);
     }
-    for (const r of requests) {
-      const rk = rowKey(r.key);
-      const label = labels.get(rk) || "-";
-      const sid = td(r.key.sessionId.slice(0, 8));
-      sid.title = r.key.sessionId;
-      const tr = document.createElement("tr");
-      tr.append(
-        td(statusOf(r).text, "wrap"),
-        td(label, "wrap"),
-        td(r.key.machine),
-        td(r.key.user),
-        sid,
-        td(ago(r.requestedAt)),
-      );
-      recent.append(tr);
-    }
+    trs.forEach((tr, i) => {
+      if (recent.children[i] !== tr) recent.insertBefore(tr, recent.children[i] || null);
+    });
+    while (recent.children.length > trs.length) recent.children[trs.length].remove();
   }
 
   function render() {
@@ -357,7 +412,7 @@ export const UI_SCRIPT = String.raw`(() => {
   function scheduleRequests() {
     clearTimeout(reqTimer);
     if (!visible()) return;
-    const pending = requests.some((r) => !r.finishedAt && !r.expired);
+    const pending = requests.some((r) => !r.finishedAt && !r.expired) || marks.some((m) => !m.finishedAt && Date.now() - msOf(m.requestedAt) < MARK_WATCH_MS);
     reqTimer = setTimeout(() => {
       if (visible()) loadRequests();
     }, pending ? PENDING_MS : REFRESH_MS);
@@ -372,11 +427,19 @@ export const UI_SCRIPT = String.raw`(() => {
     const g = gen;
     reqGen = g;
     try {
-      const data = await rpc("/ccx.v1.ResumeService/ListResumeRequests", { limit: RECENT_LIMIT });
+      const [opens, asked] = await Promise.all([
+        rpc("/ccx.v1.ResumeService/ListResumeRequests", { limit: RECENT_LIMIT }),
+        rpc("/ccx.v1.MarkService/ListMarkRequests", { limit: MAX_MARKS }),
+      ]);
       if (g !== gen) return;
-      requests = data.requests || [];
+      const waited = new Set(marks.filter((m) => !m.finishedAt).map((m) => m.id));
+      requests = opens.requests || [];
+      // the center lists the unfinished ones first; here the newest says how a session stands
+      marks = (asked.requests || []).sort((a, b) => msOf(b.requestedAt) - msOf(a.requestedAt));
       reqMsg.textContent = "";
       render();
+      // a mark that was just set, or taken back, changes which sessions are on the list
+      if (marks.some((m) => m.finishedAt && waited.has(m.id))) load();
     } catch (e) {
       if (g !== gen) return;
       if (e.status === 401) return unauthorized();
@@ -410,6 +473,31 @@ export const UI_SCRIPT = String.raw`(() => {
       if (g !== gen) return;
       if (e.status === 401) return unauthorized();
       rowErr.set(rk, errText(e));
+    } finally {
+      if (g === gen) {
+        busy.delete(rk);
+        render();
+      }
+    }
+  }
+
+  async function markSession(key, off) {
+    const rk = rowKey(key);
+    const g = gen;
+    busy.add(rk);
+    rowErr.delete(rk);
+    render();
+    try {
+      const data = await rpc("/ccx.v1.MarkService/RequestMark", { key, mark: "SESSION_MARK_ARCHIVED", off });
+      if (g !== gen) return;
+      if (data.request) marks = [data.request, ...marks.filter((m) => m.id !== data.request.id)];
+      loadRequests();
+    } catch (e) {
+      if (g !== gen) return;
+      if (e.status === 401) return unauthorized();
+      rowErr.set(rk, errText(e));
+      // the session of an Undo is usually not on the list, so its error has no row to show on
+      if (off) reqMsg.textContent = errText(e);
     } finally {
       if (g === gen) {
         busy.delete(rk);
@@ -541,6 +629,7 @@ button {
 }
 button.primary { border-color: var(--accent); color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: default; }
+td button + button { margin-left: 6px; }
 .scroll + .bar { margin-top: 8px; }
 .msg { margin: 8px 0; color: var(--muted); }
 .msg.err { color: var(--bad); }
@@ -611,7 +700,7 @@ td.talk { white-space: normal; overflow-wrap: anywhere; min-width: 22rem; max-wi
     <table>
       <thead>
         <tr>
-          <th>Open</th>
+          <th>actions</th>
           <th>session</th>
           <th>task</th>
           <th>cwd</th>

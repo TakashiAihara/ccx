@@ -15,7 +15,8 @@
 // persistence (#20) slot into the same runner when built.
 //
 // One concern is not a toggle: resume (#261) runs whenever collect does, a hub
-// is http(s), and the ccx CLI is there to open a session with.
+// is http(s), and the ccx CLI is there to open a session with. Mark (the marks
+// asked for from another machine) runs whenever resume does.
 package main
 
 import (
@@ -39,6 +40,7 @@ import (
 	"github.com/TakashiAihara/ccx/apps/agent/internal/concern"
 	"github.com/TakashiAihara/ccx/apps/agent/internal/heartbeat"
 	"github.com/TakashiAihara/ccx/apps/agent/internal/livetranscript"
+	"github.com/TakashiAihara/ccx/apps/agent/internal/mark"
 	"github.com/TakashiAihara/ccx/apps/agent/internal/message"
 	"github.com/TakashiAihara/ccx/apps/agent/internal/resume"
 	"github.com/TakashiAihara/ccx/packages/core/config"
@@ -208,7 +210,11 @@ func assemble(cfg config.Config, logger func(string, ...any)) ([]concern.Concern
 		if r := startResume(cfg, logger); r != nil {
 			concerns = append(concerns, r)
 			rs = r
-			wakers = append(wakers, r)
+			// Marks asked for from elsewhere are set by the same CLI, under the same
+			// Claude homes, so this concern is there when resume is.
+			m := mark.New(mark.NewCenter(cfg.HubURL, cfg.HubToken), cfg.Machine, cfg.User, r.HomeFor, mark.CommandRunner(resume.FindCCX()), logger)
+			concerns = append(concerns, m)
+			wakers = append(wakers, r, m)
 		}
 		// One observer, both of them: the live transcript follows each running
 		// session's transcript, and resume learns the Claude home a session runs
@@ -531,12 +537,13 @@ usage:
 ccx-agent runs as your user, never root. See docs for the systemd user unit.
 
 serve's concerns: collect, the live transcript, resume (report the sessions
-running here, open the stopped ones the center asks for), the heartbeat, the API.
+running here, open the stopped ones the center asks for), mark (set the marks
+asked for from elsewhere), the heartbeat, the API.
 `)
 }
 
 // wakeAll hands the center's one Wake to every concern that claims work from it:
-// resume (#261) and the message relay (#138).
+// resume (#261), mark and the message relay (#138).
 type wakeAll []interface{ Wake() }
 
 func (w wakeAll) Wake() {

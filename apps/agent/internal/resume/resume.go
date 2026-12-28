@@ -494,6 +494,15 @@ func (r *Resume) homeWith(id string) string {
 	return ""
 }
 
+// HomeFor is the Claude home to run ccx under for this session: the one that
+// holds its transcript when that is not this process's own, else "".
+func (r *Resume) HomeFor(id string) string {
+	if h := r.homeWith(id); h != r.opts.DefaultHome {
+		return h
+	}
+	return ""
+}
+
 func (r *Resume) open(ctx context.Context, req *ccxv1.ResumeRequest) {
 	// Taken while the agent was stopping: run nothing and answer nothing. The
 	// center offers it again once its run limit is over (or lets it expire).
@@ -509,10 +518,7 @@ func (r *Resume) open(ctx context.Context, req *ccxv1.ResumeRequest) {
 		return
 	}
 
-	run := RunRequest{SessionID: id, Force: req.GetForce(), WaitSeconds: req.GetWaitSeconds()}
-	if h := r.homeWith(id); h != "" && h != r.opts.DefaultHome {
-		run.Home = h
-	}
+	run := RunRequest{SessionID: id, Force: req.GetForce(), WaitSeconds: req.GetWaitSeconds(), Home: r.HomeFor(id)}
 	code, out := r.opts.Run(ctx, run)
 	outcome := ccxv1.ResumeOutcome_RESUME_OUTCOME_OPENED
 	if code != 0 {
