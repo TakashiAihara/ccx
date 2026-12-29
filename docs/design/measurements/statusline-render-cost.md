@@ -38,7 +38,7 @@ Step 0 of `../statusline-snapshot.md`. Measured on 2026-12-07 on an 8-core Linux
 
 ## What it says for the design
 
-- About half of a render (akapen 98 ms and the `bg_cached` reads about 100 ms) is reading values that are already fetched elsewhere or could be. Serving the `bg_cached` values from ccx-agent's memory in one render call removes their half.
+- Of the shell version's 383 ms, about 100 ms is reading `bg_cached` values that are already fetched elsewhere. Serving them from ccx-agent's memory in one render call removes that. The 98 ms of akapen stays with the view, which carries it.
 - Values that ccx-agent will hold but that still need formatting (reset times) should come back in a form that needs no `date` per window, or the view formats them in-process (the Bun / TS statusline does).
 
 ## How it was measured
@@ -88,7 +88,7 @@ What else could make a call slow (v0.1.1-rc.96, 2026-12-28), with an isolated se
 
 ## The Bun / TS statusline
 
-cc-runtime v0.2.4, 12 runs each, process start included, 2026-12-29. Milliseconds, median.
+cc-runtime v0.2.4 (the view that replaced the shell version), 12 runs each, process start included, 2026-12-29, load average 1.7, caches warm, with the input `statusline-preview --json` builds. "Without" means a stub earlier in PATH that exits 1 at once. Milliseconds, median.
 
 | Run | One render |
 |---|---|
@@ -98,5 +98,7 @@ cc-runtime v0.2.4, 12 runs each, process start included, 2026-12-29. Millisecond
 | without `git` | 127 |
 | without `herdr` | 127 |
 
-- `akapen list` rendered every registered document to find its title. With that fixed (akapen v0.2.1-rc.13) the command went from 118 to 49 and one render to 66.
+- The view starts these commands together, so leaving out any but the longest shows nothing about its cost. Traced in one run: `akapen list` 113, `ccx-agent status` 5, `herdr` 4, six `git` calls 1-3 each.
+- CPU time per render: 75 ms, 37 without `akapen` (`getrusage` of the children, 12 runs).
+- `akapen list` rendered every registered document to find its title. With that fixed (akapen v0.2.1-rc.13) the command went from 118 (12 runs) to 49 and one render to 66 (15 runs each, longest 51 and 154).
 - load, memory and disk are read from files and start no process.
