@@ -9,7 +9,7 @@ Step 0 of `../statusline-snapshot.md`. Measured on 2026-12-07 on an 8-core Linux
 
 | Value | ms per render | Route in the design |
 |---|---|---|
-| akapen reviews (`akapen list --session ... --json` and `jq`, every render) | 97.8 | agent probe (machine): one `akapen list` covers every session |
+| akapen reviews (`akapen list --session ... --json` and `jq`, every render) | 97.8 | none: not carried by ccx (2026-12-29) |
 | git (branch, status, ahead / behind, stash, remote) | 36.8 | built-in |
 | AI quota (read the cache, then `date` once per window to format reset times) | 32.2 | agent probe (machine) |
 | machine (load, CPU, memory, disk) | 20.0 | built-in |
@@ -34,11 +34,11 @@ Step 0 of `../statusline-snapshot.md`. Measured on 2026-12-07 on an 8-core Linux
 
 - Reading a `bg_cached` value costs about 7 ms even when nothing is refreshed: `stat` for the age, `cat` for the value, `mkdir` for the lock when the age is past the TTL. 15 values go through it per render, about 100 ms in total. This cost is per value read, not per value fetched, so it stays until the values come from one call.
 - `akapen list` alone took 99 ms (123 ms with `--json`) when timed outside the statusline. The statusline's comment for it says 0.03 s, so it runs synchronously on every render.
-- `ccx-agent status --session <id> --json --timeout 500ms`, 40 calls on a live session at load average 5: 3-6 ms, median 4 ms, no failure. The 2 s seen at load average 30 (#189) did not recur at this load; it is not re-measured under heavy load here.
+- `ccx-agent status --session <id> --json --timeout 500ms`, 40 calls on a live session at load average 5: 3-6 ms, median 4 ms, no failure. The 2 s seen at load average 30 (#189) did not recur at this load; "The render call" below measures it under a busy CPU.
 
 ## What it says for the design
 
-- About half of a render (akapen 98 ms and the `bg_cached` reads about 100 ms) is reading values that are already fetched elsewhere or could be. Serving them from ccx-agent's memory in one render call removes it. What is shown changes in one way: akapen's count becomes as old as its probe interval (1 minute) instead of live.
+- About half of a render (akapen 98 ms and the `bg_cached` reads about 100 ms) is reading values that are already fetched elsewhere or could be. Serving the `bg_cached` values from ccx-agent's memory in one render call removes their half.
 - Values that ccx-agent will hold but that still need formatting (reset times) should come back in a form that needs no `date` per window, or the view formats them in-process (the Bun / TS statusline does).
 
 ## How it was measured
@@ -72,4 +72,31 @@ bash -c 'PS4="+\${EPOCHREALTIME} \${LINENO} \${BASH_LINENO[*]} |"; BASH_XTRACEFD
 | 30 | 28 | 176.3 / 260.5 | 175.4 / 185.1 | 128.5 / 172.6 |
 
 - Most of a call is starting the process. A view that speaks to the socket itself would save that part.
-- Not measured: stalled disk I/O, and a spool with a backlog.
+
+What else could make a call slow (v0.1.1-rc.96, 2026-12-28), with an isolated serve and its callers on two cores and a center that does not answer. Milliseconds, median / longest; no call failed.
+
+| Condition | render | status |
+|---|---|---|
+| empty spool | 3.9 / 8.4 | 3.8 / 4.4 |
+| 500 events in the spool | 4.0 / 8.8 | 5.1 / 12.3 |
+| 2,000 events in the spool | 4.0 / 5.7 | 5.0 / 8.1 |
+| 20 callers at once | 31.3 / 76.8 | 39.8 / 90.0 |
+| while 12 hooks at a time deliver events | 24.8 / 43.4 | 23.0 / 47.3 |
+
+- On a machine in use, one `render` every 20 s for 24 hours (from 2026-12-28 00:20, rc.96 then rc.97): 4,319 calls, no failure, median 5.1, 99th percentile 10.7, longest 342.2.
+- Not measured: stalled disk I/O. In those 24 hours the kernel's `io full` pressure (10 s average) reached 39% at most, against about 70% when 7 of 300 calls passed 200 ms in 2026-09.
+
+## The Bun / TS statusline
+
+cc-runtime v0.2.4, 12 runs each, process start included, 2026-12-29. Milliseconds, median.
+
+| Run | One render |
+|---|---|
+| as it is | 126 |
+| without `akapen` | 27 |
+| without `ccx-agent` | 131 |
+| without `git` | 127 |
+| without `herdr` | 127 |
+
+- `akapen list` rendered every registered document to find its title. With that fixed (akapen v0.2.1-rc.13) the command went from 118 to 49 and one render to 66.
+- load, memory and disk are read from files and start no process.
