@@ -95,6 +95,14 @@ test("another session, user or machine does not mix in", () => {
   expect(pairs()).toEqual([["mine", 10, "", null]]);
 });
 
+test("only the hook's own events are read as talk or as an ending", () => {
+  ask(10, "a");
+  put(20, { hook_event_name: "SessionEnd", reason: "logout", state: { archived: false }, rev: 1 }, { producer: Producer.CCX_SESSION_STATE });
+  put(30, { hook_event_name: "UserPromptSubmit", prompt: "b", state: { archived: false }, rev: 2 }, { producer: Producer.CCX_SESSION_STATE });
+  expect(pairs()).toEqual([["a", 10, "", null]]);
+  expect(ending()).toEqual({ reason: "", reaped: false, atMs: null });
+});
+
 test("a very long text is cut, and says so", () => {
   ask(10, "x".repeat(20_001));
   expect(pairs()[0]![0]).toBe(`${"x".repeat(20_000)}…`);
@@ -114,7 +122,10 @@ test("the ending is what came after the last turn", () => {
   expect(ending()).toEqual({ reason: "other", reaped: true, atMs: 41 });
   // opened and closed without a word: the newest close counts
   end(50, "prompt_input_exit");
-  expect(ending().reason).toBe("prompt_input_exit");
+  expect(ending()).toEqual({ reason: "prompt_input_exit", reaped: false, atMs: 50 });
+  // a close that gives no reason does not borrow the one before it
+  put(60, { hook_event_name: "SessionEnd" });
+  expect(ending()).toEqual({ reason: "", reaped: false, atMs: 60 });
 });
 
 test("reading a session goes through the index that holds only what was told", () => {
