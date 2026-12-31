@@ -26,6 +26,8 @@ let calls: string[];
 let refuse: string;
 /** 印の依頼に答える前に、agent がもう片付けている */
 let quick: boolean;
+/** 印の依頼への答えを、これが終わるまで待たせる */
+let held: Promise<void> | undefined;
 let seq = 0;
 
 // React は document を global から読む。他の test file に残らないよう、終わったら戻す
@@ -68,6 +70,7 @@ function serve(token?: string): void {
     async fetch(req) {
       const method = new URL(req.url).pathname.split("/").at(-1)!;
       calls.push(method);
+      if (method === "RequestMark") await held;
       if (method === refuse) return new Response('{"code":"internal","message":"no room"}', { status: 500, headers: { "content-type": "application/json" } });
       const res = await app.fetch(req);
       if (quick && method === "RequestMark") await agentMarks();
@@ -80,6 +83,7 @@ beforeEach(async () => {
   calls = [];
   refuse = "";
   quick = false;
+  held = undefined;
   db = openDb(":memory:");
   dir = await mkdtemp(join(tmpdir(), "ccx-ui-app-"));
 });
@@ -418,6 +422,46 @@ test("what could not be asked for stays picked, with the reason; what left the l
   await until("s2 left", () => rows().length === 2);
   await click(button("まとめてあとで"));
   await until("two asked", () => calls.filter((c) => c === "RequestMark").length === 5);
+});
+
+test("what is picked or let go while many are being asked for stays so", async () => {
+  for (let i = 1; i <= 3; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 3);
+  await click(box("s1"));
+  await click(box("s2"));
+  const { promise, resolve } = Promise.withResolvers<void>();
+  held = promise;
+  refuse = "RequestMark";
+  await click(button("まとめて終わり"));
+  await click(box("s2"));
+  await click(box("s3"));
+  await React.act(async () => resolve());
+  // s2 failed as well, but was let go
+  await until("the reason", () => text().includes("1 件は頼めませんでした"));
+  expect(pickedNames()).toEqual(["s1", "s3"]);
+  await click(box("s1"));
+  expect(text()).not.toContain("頼めませんでした");
+});
+
+test("putting many back to unsorted calls off what waits to end one of them", async () => {
+  for (let i = 1; i <= 2; i++) {
+    session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+    mark(uuid(i), false, `s${i}`, {}, "");
+  }
+  running();
+  await open("#/later");
+  await until("the rows", () => rows().length === 2);
+  await click(button("終わり", rows().find((r) => r.textContent!.includes("s1"))));
+  await until("it waits", () => text().includes("終わりにする依頼が"));
+  await click(all());
+  await click(button("まとめて未整理に戻す"));
+  await until("nothing picked", () => pickedNames().length === 0);
+  const { requests } = await fetch(`http://127.0.0.1:${server.port}/ccx.v1.MarkService/ListMarkRequests`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then(
+    (r) => r.json() as Promise<{ requests: { mark: string; off?: boolean; key: { sessionId: string } }[] }>,
+  );
+  expect(requests.map((r) => `${Number(r.key.sessionId.slice(-1))} ${r.mark.slice(13)} ${r.off === true}`).sort()).toEqual(["1 ARCHIVED true", "1 LATER true", "2 LATER true"]);
 });
 
 test("a mark that failed, or that the center refused, says why on its row and can be asked for again", async () => {

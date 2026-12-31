@@ -93,6 +93,7 @@ const AT_ONCE = 6;
 export function useMarkMany() {
   const client = useQueryClient();
   const to = useTransport();
+  const { latest } = useRequests();
   return useMutationOf({
     mutationFn: async ({ keys, action: { mark, off } }: { keys: SessionKey[]; action: MarkAction }) => {
       const queue = [...keys];
@@ -100,6 +101,9 @@ export function useMarkMany() {
       const work = async () => {
         for (let key = queue.shift(); key; key = queue.shift()) {
           try {
+            // 印を外す依頼は、別の印を付ける依頼には取って代わらない。未整理に戻すなら、待っているそれも取り消す
+            const waits = latest.get(idOf(key))?.mark;
+            if (off && waits && !waits.finishedAt && !waits.off && waits.mark !== mark) await callUnaryMethod(to, MarkService.method.requestMark, { key, mark: waits.mark, off });
             await callUnaryMethod(to, MarkService.method.requestMark, { key, mark, off });
           } catch (e) {
             // token が断られたなら残りも同じ。失敗として投げれば、token を聞く画面に替わる

@@ -52,12 +52,20 @@ export function List({ tab, query }: { tab: Tab; query: string }) {
   };
   const marks = MARKS[tab.view];
   const many = useMarkMany();
-  const send = (action: MarkAction) =>
+  const send = (action: MarkAction) => {
+    const keys = chosen.map((s) => s.key!);
     many.mutate(
-      { keys: chosen.map((s) => s.key!), action },
-      // 頼めなかったものだけを選んだままにして、もう一度押せるようにする
-      { onSuccess: (failed) => setPicked(new Set(failed.map((f) => idOf(f.key)))) },
+      { keys, action },
+      {
+        // 頼めたものだけを外す。頼めなかったものと、待っている間に選び直したものは、そのまま
+        onSuccess: (failed) => {
+          const asked = new Set(keys.map(idOf)).difference(new Set(failed.map((f) => idOf(f.key))));
+          setPicked((old) => new Set(old).difference(asked));
+        },
+      },
     );
+  };
+  const failed = (many.data ?? []).filter((f) => picked.has(idOf(f.key)));
   return (
     <section aria-label={tab.name} className={q.isPlaceholderData ? "stale" : undefined}>
       {q.error && <p className="bad">{errorText(q.error)}</p>}
@@ -85,9 +93,9 @@ export function List({ tab, query }: { tab: Tab; query: string }) {
               ))}
             </span>
           )}
-          {many.data && many.data.length > 0 && (
+          {failed.length > 0 && (
             <p className="bad" role="status">
-              {many.data.length} 件は頼めませんでした: {many.data[0]!.why}
+              {failed.length} 件は頼めませんでした: {failed[0]!.why}
             </p>
           )}
         </div>
