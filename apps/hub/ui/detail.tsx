@@ -13,16 +13,21 @@ const MAX_LIMIT = 1000;
 const TAIL = 4;
 
 export function Detail({ session, back }: { session: { machine: string; user: string; sessionId: string }; back: { href: string; name: string } }) {
-  const [limit, setLimit] = useState(FIRST_LIMIT);
-  const q = useQuery(FleetService.method.getSession, { key: session, limit }, { refetchInterval: REFRESH_MS, placeholderData: (prev) => prev });
+  const [asked, setAsked] = useState(false);
+  const tail = useQuery(FleetService.method.getSession, { key: session, limit: FIRST_LIMIT }, { refetchInterval: REFRESH_MS });
+  const whole = useQuery(FleetService.method.getSession, { key: session, limit: MAX_LIMIT }, { refetchInterval: REFRESH_MS, enabled: asked });
+  // 長いほうが読めるまでは、読めなかったときも、末尾を見せておく
+  const data = whole.data ?? tail.data;
+  const error = whole.error ?? tail.error;
+  const more = () => (asked ? void whole.refetch() : setAsked(true));
   return (
     <section>
       <p>
         <a href={back.href}>‹ {back.name}に戻る</a>
       </p>
-      {q.error && <p className="bad">{errorText(q.error)}</p>}
-      {q.isPending && <p className="quiet">読み込んでいます…</p>}
-      {q.data?.session && <Body data={q.data} more={limit < MAX_LIMIT ? () => setLimit(MAX_LIMIT) : undefined} reading={q.isPlaceholderData} />}
+      {error && <p className="bad">{errorText(error)}</p>}
+      {tail.isPending && <p className="quiet">読み込んでいます…</p>}
+      {data?.session && <Body data={data} more={whole.data ? undefined : more} reading={whole.isFetching} />}
     </section>
   );
 }
