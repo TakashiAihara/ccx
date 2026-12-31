@@ -1,5 +1,5 @@
 import { TransportProvider } from "@connectrpc/connect-query";
-import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { isTransient, isUnauthorized, RequestsProvider, token, transport, useMark, useRequests } from "./center.tsx";
@@ -64,15 +64,15 @@ export function App() {
 
 /** token ごとに作り直す。前の token で読んだものを、次の人に見せない */
 function start(refuse: (why: string) => void) {
+  const onError = (e: unknown) => {
+    if (!isUnauthorized(e)) return;
+    refuse(token.get() ? "この token は center に断られました" : "この center は token を求めています");
+    token.clear();
+    client.clear();
+  };
   const client: QueryClient = new QueryClient({
-    queryCache: new QueryCache({
-      onError: (e) => {
-        if (!isUnauthorized(e)) return;
-        refuse(token.get() ? "この token は center に断られました" : "この center は token を求めています");
-        token.clear();
-        client.clear();
-      },
-    }),
+    queryCache: new QueryCache({ onError }),
+    mutationCache: new MutationCache({ onError }),
     defaultOptions: { queries: { retry: (n, e) => isTransient(e) && n < 2 } },
   });
   return { client, transport: transport() };
@@ -134,7 +134,7 @@ function Screen({ forget }: { forget: () => void }) {
               <TabLink key={t.id} tab={t} on={t === tab} query={query} />
             ))}
           </nav>
-          <Search tab={tab} query={query} />
+          <Search tab={tab} query={query} shown={onList} />
         </header>
         <RecentStrip />
         <List key={tab.id} tab={tab} query={query} />
@@ -162,7 +162,7 @@ function TabLink({ tab, on, query }: { tab: Tab; on: boolean; query: string }) {
   );
 }
 
-function Search({ tab, query }: { tab: Tab; query: string }) {
+function Search({ tab, query, shown }: { tab: Tab; query: string; shown: boolean }) {
   const [value, setValue] = useState(query);
   // 戻る・進むで検索が変わったら、欄もそれに合わせる
   const [seen, setSeen] = useState(query);
@@ -172,11 +172,12 @@ function Search({ tab, query }: { tab: Tab; query: string }) {
   }
   useEffect(() => {
     const next = value.trim();
-    if (next === query) return;
+    // 打ってすぐ詳細を開いたら、そこから一覧へ引き戻さない。続きは戻ったときに探す
+    if (next === query || !shown) return;
     // 打つたびに履歴を増やすと、戻るボタンが 1 文字ずつになる
     const t = setTimeout(() => location.replace(listHref(tab.id, next)), SEARCH_WAIT_MS);
     return () => clearTimeout(t);
-  }, [value, query, tab.id]);
+  }, [value, query, tab.id, shown]);
   return <input type="search" maxLength={200} aria-label="検索" placeholder="会話・呼び名・場所・マシンから探す" value={value} onChange={(e) => setValue(e.target.value)} />;
 }
 
