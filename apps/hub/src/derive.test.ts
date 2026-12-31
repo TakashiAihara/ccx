@@ -27,6 +27,7 @@ describe("derive", () => {
       prompt: "",
       lastAssistantMessage: "done",
       reason: "",
+      source: "",
     });
   });
 
