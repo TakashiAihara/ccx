@@ -46,7 +46,7 @@ export const useRequests = (): Requests => useContext(RequestsContext);
 const MARKS = createConnectQueryKey({ schema: MarkService.method.listMarkRequests, cardinality: "finite" });
 const OPENS = createConnectQueryKey({ schema: ResumeService.method.listResumeRequests, cardinality: "finite" });
 
-/** session への依頼を読み続ける。待っていた依頼が終わったら、session の一覧と詳細も読み直す */
+/** session への依頼を読み続ける。依頼が終わったら、session の一覧と詳細も読み直す */
 export function RequestsProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
   const opens = useQuery(ResumeService.method.listResumeRequests, { limit: 200 }, { refetchInterval: (q) => (q.state.data?.requests.some(openPending) ? pace.pendingMs : REFRESH_MS) });
@@ -60,12 +60,13 @@ export function RequestsProvider({ children }: { children: ReactNode }) {
   );
   const latest = useMemo(() => latestById(opens.data?.requests ?? [], marks.data?.requests ?? []), [opens.data, marks.data]);
 
-  const waited = useRef(new Set<string>());
+  // 前に読んだときに終わっていなかったものを見る。待っている姿を一度も読まないうちに片付くこともある
+  const over = useRef<Set<string>>(undefined);
   useEffect(() => {
-    const all = [...(opens.data?.requests ?? []), ...(marks.data?.requests ?? [])];
-    const finished = all.some((r) => r.finishedAt && waited.current.has(r.id));
-    waited.current = new Set(all.filter((r) => !r.finishedAt).map((r) => r.id));
-    if (finished) void client.invalidateQueries({ queryKey: createConnectQueryKey({ schema: FleetService, cardinality: undefined }) });
+    if (!opens.data || !marks.data) return;
+    const before = over.current;
+    over.current = new Set([...opens.data.requests, ...marks.data.requests].filter((r) => r.finishedAt).map((r) => r.id));
+    if (before && !over.current.isSubsetOf(before)) void client.invalidateQueries({ queryKey: createConnectQueryKey({ schema: FleetService, cardinality: undefined }) });
   }, [client, opens.data, marks.data]);
 
   const [names] = useState(() => new Map<string, string>());
