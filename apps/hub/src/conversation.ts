@@ -12,6 +12,11 @@ export type Ending = { reason: string; reaped: boolean; atMs: number | null };
 
 /** 1 つの本文の上限。貼られたログのような長いものを画面へ丸ごと送らない */
 const TEXT_CHARS = 20_000;
+/** 回収の signal から SessionEnd の hook までにかかりうる時間。これより離れた 2 つは別の停止 */
+const SAME_STOP_MS = 60_000;
+
+type Reply = { text: string; atMs: number };
+const unasked = (r: Reply): Turn => ({ asked: "", askedAtMs: null, answer: excerpt(r.text, TEXT_CHARS), answeredAtMs: r.atMs });
 
 /**
  * 新しいほうから limit 往復と、その後の止まり方。往復は古い順に返す。
@@ -27,27 +32,38 @@ export function readConversation(sqlite: Database, key: { machine: string; user:
   const turns: Turn[] = [];
   const ending: Ending = { reason: "", reaped: false, atMs: null };
   // まだ頼んだほうに出会っていない返答。同じ往復の中では、先に出会ったもの (新しいほう) が最後の返答
-  let reply: { text: string; atMs: number } | null = null;
+  let reply: Reply | null = null;
   // 止まり方を読み終えたか。会話か SessionStart (開き直したときも来る) より古いものは、前に止まったときのもの。その間に
   // ある SessionEnd と回収の記録は同じ停止のことで、順は決まっていない: 回収は signal を送ってすぐ記録され、SessionEnd の
-  // hook はその後に走る。SessionStart が届いていないこともあるので、2 つめの SessionEnd でも区切る
+  // hook はその後に走る。SessionStart が届いていないこともあるので、2 つめの SessionEnd と、離れた時刻でも区切る
   let stopped = false;
   let ended = false;
   for (const r of rows) {
     const d = derive(r.payload);
     const reaped = r.producer === Producer.CCX_AGENT_REAPED;
     if (reaped || d.hookEventName === "SessionEnd") {
-      if (!reaped && ended) stopped = true;
+      if ((!reaped && ended) || (ending.atMs !== null && ending.atMs - r.received_at_ms > SAME_STOP_MS)) stopped = true;
       if (stopped) continue;
       if (reaped) ending.reaped = true;
       else {
-        ending.reason = d.reason;
+        ending.reason = excerpt(d.reason);
         ended = true;
       }
       ending.atMs ??= r.received_at_ms;
       continue;
     }
-    if (d.hookEventName === "SessionStart") stopped = true;
+    if (d.hookEventName === "SessionStart") {
+      // 会話の圧縮でも来る。続いている往復の途中のことが多く、開き直しではない
+      if (d.source === "compact") continue;
+      stopped = true;
+      // 開き直した後の返答を、開き直す前に頼んだことの答えにしない。頼んだほうは届いていない
+      if (reply) {
+        turns.push(unasked(reply));
+        reply = null;
+        if (turns.length === limit) break;
+      }
+      continue;
+    }
     const talk = talkOf(d);
     if (!talk) continue;
     stopped = true;
@@ -57,8 +73,8 @@ export function readConversation(sqlite: Database, key: { machine: string; user:
     }
     turns.push({ asked: excerpt(talk.text, TEXT_CHARS), askedAtMs: r.received_at_ms, answer: reply ? excerpt(reply.text, TEXT_CHARS) : "", answeredAtMs: reply?.atMs ?? null });
     reply = null;
-    if (turns.length === limit) return { turns: turns.reverse(), ending };
+    if (turns.length === limit) break;
   }
-  if (reply) turns.push({ asked: "", askedAtMs: null, answer: excerpt(reply.text, TEXT_CHARS), answeredAtMs: reply.atMs });
+  if (reply && turns.length < limit) turns.push(unasked(reply));
   return { turns: turns.reverse(), ending };
 }

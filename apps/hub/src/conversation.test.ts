@@ -80,6 +80,22 @@ test("an answer whose ask did not reach the center is kept", () => {
   expect(pairs()).toEqual([["", null, "from before", 5], ["x", 10, "", null]]);
 });
 
+test("an answer after the session was opened again is not the answer to what was asked before", () => {
+  ask(10, "q1");
+  answer(11, "a1");
+  put(20, { hook_event_name: "SessionStart" });
+  answer(31, "a2");
+  expect(pairs()).toEqual([["q1", 10, "a1", 11], ["", null, "a2", 31]]);
+  expect(pairs(1)).toEqual([["", null, "a2", 31]]);
+});
+
+test("a compaction in the middle of a turn does not split it", () => {
+  ask(10, "long work");
+  put(20, { hook_event_name: "SessionStart", source: "compact" });
+  answer(30, "done");
+  expect(pairs()).toEqual([["long work", 10, "done", 30]]);
+});
+
 test("heartbeats are not turns, and the text keeps its line breaks", () => {
   ask(10, "a\n  b");
   ask(20, '<channel source="ccx" kind="heartbeat">\nheartbeat\n</channel>');
@@ -128,15 +144,18 @@ test("the ending is what came after the last turn", () => {
   // killed before its hook ran: the reason before the start is not this one's
   reap(43);
   expect(ending()).toEqual({ reason: "", reaped: true, atMs: 43 });
-  // a close right after a reclaim, with no start between them, is read as the same stop
-  end(50, "prompt_input_exit");
-  expect(ending()).toEqual({ reason: "prompt_input_exit", reaped: true, atMs: 50 });
-  start(55);
-  end(56, "logout");
-  expect(ending()).toEqual({ reason: "logout", reaped: false, atMs: 56 });
+  // with the start in between lost, a minute apart is another stop, whichever came last
+  const min = 60_000;
+  end(2 * min, "prompt_input_exit");
+  expect(ending()).toEqual({ reason: "prompt_input_exit", reaped: false, atMs: 2 * min });
+  reap(4 * min);
+  expect(ending()).toEqual({ reason: "", reaped: true, atMs: 4 * min });
+  start(4 * min + 1);
+  end(4 * min + 2, "x".repeat(400));
+  expect(ending()).toEqual({ reason: `${"x".repeat(300)}…`, reaped: false, atMs: 4 * min + 2 });
   // a close that gives no reason does not borrow the one before it
-  put(60, { hook_event_name: "SessionEnd" });
-  expect(ending()).toEqual({ reason: "", reaped: false, atMs: 60 });
+  put(4 * min + 3, { hook_event_name: "SessionEnd" });
+  expect(ending()).toEqual({ reason: "", reaped: false, atMs: 4 * min + 3 });
 });
 
 test("reading a session goes through the index that holds only what was told", () => {
