@@ -283,6 +283,57 @@ test("a session goes to later with a word on what is next, which can be rewritte
   await until("it left", () => rows().length === 0);
 });
 
+const box = (label: string) => document.querySelector<HTMLInputElement>(`main:not([hidden]) input[aria-label="${label} を選ぶ"]`)!;
+const all = () => document.querySelector<HTMLInputElement>("main:not([hidden]) .many input")!;
+const pickedNames = () => $$("main:not([hidden]) .row.picked .name").map((n) => n.textContent);
+const shiftClick = (e: Element) =>
+  React.act(async () => void e.dispatchEvent(new (win as unknown as { MouseEvent: typeof MouseEvent }).MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true })));
+
+test("many are picked at once, a range with Shift, and marked together; so is the way back", async () => {
+  // newest first: s1 .. s6
+  for (let i = 1; i <= 6; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 6);
+  expect(button("まとめて終わり")).toBeUndefined();
+  await click(box("s2"));
+  await shiftClick(box("s5"));
+  expect(pickedNames()).toEqual(["s2", "s3", "s4", "s5"]);
+  await click(box("s3"));
+  await click(all());
+  expect(pickedNames()).toHaveLength(6);
+  await click(box("s1"));
+  expect(text()).toContain("5 件を選んでいます");
+  await click(button("まとめて終わり"));
+  await until("all asked", () => calls.filter((c) => c === "RequestMark").length === 5);
+  await until("nothing picked", () => pickedNames().length === 0);
+  for (let i = 0; i < 5; i++) await agentMarks();
+  await until("one is left", () => names().join() === "s1");
+  expect($$(".recent li").map((l) => l.textContent)).toEqual(["5 件終わりにしましたまとめて未整理に戻す"]);
+  await click(button("まとめて未整理に戻す"));
+  await until("all asked", () => calls.filter((c) => c === "RequestMark").length === 10);
+  for (let i = 0; i < 5; i++) await agentMarks();
+  await until("all are back", () => rows().length === 6);
+});
+
+test("what could not be asked for stays picked, with the reason; what left the list does not", async () => {
+  for (let i = 1; i <= 3; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 3);
+  await click(all());
+  refuse = "RequestMark";
+  await click(button("まとめてあとで"));
+  await until("the reason", () => text().includes("3 件は頼めませんでした") && text().includes("no room"));
+  expect(pickedNames()).toHaveLength(3);
+  refuse = "";
+  running(uuid(2));
+  await type("input[type=search]", "s");
+  await until("s2 left", () => rows().length === 2);
+  await click(button("まとめてあとで"));
+  await until("two asked", () => calls.filter((c) => c === "RequestMark").length === 5);
+});
+
 test("a mark that failed, or that the center refused, says why on its row and can be asked for again", async () => {
   session(uuid(1), { label: "alpha" });
   running();

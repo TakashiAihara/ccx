@@ -1,10 +1,12 @@
 import { useInfiniteQuery, useQuery } from "@connectrpc/connect-query";
 import { keepPreviousData } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 
 import { FleetService, SessionView, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 
-import { errorText, REFRESH_MS, useActions } from "./center.tsx";
+import { errorText, REFRESH_MS, useActions, useMarkMany } from "./center.tsx";
 import { ago, agentOf, clock, idOf, nameOf, placeOf } from "./format.ts";
+import { MARKS, type MarkAction } from "./requests.ts";
 import { sessionHref } from "./route.ts";
 
 const PAGE = 50;
@@ -31,15 +33,69 @@ export function List({ tab, query }: { tab: Tab; query: string }) {
   // 読んでいる間に上へ動いた session は、2 つのページに載りうる
   const sessions = [...new Map((q.data?.pages ?? []).flatMap((p) => p.sessions).map((s) => [idOf(s.key), s] as const)).values()];
   const total = q.data?.pages.at(-1)?.totalSize ?? 0;
+
+  // 選んだものは id で覚える。読み直して一覧から消えたものは、選んでいないのと同じ
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const chosen = sessions.filter((s) => picked.has(idOf(s.key)));
+  const last = useRef("");
+  const pick = (id: string, on: boolean, range: boolean) => {
+    const ids = sessions.map((s) => idOf(s.key));
+    const from = range ? ids.indexOf(last.current) : -1;
+    const to = ids.indexOf(id);
+    last.current = id;
+    setPicked((old) => {
+      const next = new Set(old);
+      for (const i of from < 0 ? [id] : ids.slice(Math.min(from, to), Math.max(from, to) + 1)) on ? next.add(i) : next.delete(i);
+      return next;
+    });
+  };
+  const marks = MARKS[tab.view];
+  const many = useMarkMany();
+  const send = (action: MarkAction) =>
+    many.mutate(
+      { keys: chosen.map((s) => s.key!), action },
+      // 頼めなかったものだけを選んだままにして、もう一度押せるようにする
+      { onSuccess: (failed) => setPicked(new Set(failed.map((f) => idOf(f.key)))) },
+    );
   return (
     <section aria-label={tab.name} className={q.isPlaceholderData ? "stale" : undefined}>
       {q.error && <p className="bad">{errorText(q.error)}</p>}
       {q.isPending && <p className="quiet">読み込んでいます…</p>}
       {q.data && sessions.length === 0 && <p className="quiet">{query ? "当たるセッションはありません" : tab.empty}</p>}
+      {marks.length > 0 && sessions.length > 0 && (
+        <div className={chosen.length > 0 ? "many on" : "many"}>
+          <label>
+            <input
+              type="checkbox"
+              checked={chosen.length === sessions.length}
+              ref={(e) => {
+                if (e) e.indeterminate = chosen.length > 0 && chosen.length < sessions.length;
+              }}
+              onChange={(e) => setPicked(new Set(e.target.checked ? sessions.map((s) => idOf(s.key)) : []))}
+            />
+            {chosen.length > 0 ? `${chosen.length} 件を選んでいます` : `見えている ${sessions.length} 件を選ぶ`}
+          </label>
+          {chosen.length > 0 && (
+            <span className="acts">
+              {marks.map((m) => (
+                <button key={m.label} type="button" disabled={many.isPending} onClick={() => send(m)}>
+                  まとめて{m.label}
+                </button>
+              ))}
+            </span>
+          )}
+          {many.data && many.data.length > 0 && (
+            <p className="bad" role="status">
+              {many.data.length} 件は頼めませんでした: {many.data[0]!.why}
+            </p>
+          )}
+        </div>
+      )}
       <ul className="rows">
-        {sessions.map((s) => (
-          <Row key={idOf(s.key)} s={s} tab={tab} />
-        ))}
+        {sessions.map((s) => {
+          const id = idOf(s.key);
+          return <Row key={id} s={s} tab={tab} picked={picked.has(id)} pick={marks.length > 0 ? (on, range) => pick(id, on, range) : undefined} />;
+        })}
       </ul>
       {q.hasNextPage && (
         <p className="more">
@@ -55,7 +111,9 @@ export function List({ tab, query }: { tab: Tab; query: string }) {
   );
 }
 
-function Row({ s, tab }: { s: Session; tab: Tab }) {
+type RowProps = { s: Session; tab: Tab; picked: boolean; pick?: (on: boolean, range: boolean) => void };
+
+function Row({ s, tab, picked, pick }: RowProps) {
   const a = useActions(s);
   const now = Date.now();
   const d = s.digest;
@@ -63,8 +121,17 @@ function Row({ s, tab }: { s: Session; tab: Tab }) {
   const later = tab.view === SessionView.LATER ? s.state : undefined;
   const facts = [later ? `${ago(later.laterAt, now)}に「あとで」` : "", d ? `${d.turns} 往復` : "", placeOf(s.cwd), s.state?.task].filter(Boolean);
   return (
-    <li className="row">
+    <li className={picked ? "row picked" : "row"}>
       <div className="head">
+        {pick && (
+          <input
+            type="checkbox"
+            aria-label={`${nameOf(s)} を選ぶ`}
+            checked={picked}
+            // Shift を押しながらなら、前に押した所からここまで
+            onChange={(e) => pick(e.target.checked, (e.nativeEvent as MouseEvent).shiftKey === true)}
+          />
+        )}
         <a className="name" href={sessionHref(s.key)}>
           {nameOf(s)}
         </a>

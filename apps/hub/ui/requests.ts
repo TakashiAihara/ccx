@@ -1,5 +1,5 @@
 import { timestampMs, type Timestamp } from "@bufbuild/protobuf/wkt";
-import { AgentKind, Liveness, SessionView, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { AgentKind, Liveness, SessionView, type Session, type SessionKey } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 import { MarkOutcome, SessionMark, type MarkRequest } from "@ccx/proto/ccx/v1/mark_pb.ts";
 import { ResumeOutcome, type ResumeRequest } from "@ccx/proto/ccx/v1/resume_pb.ts";
 
@@ -66,7 +66,8 @@ export type Standing = {
   waiting: boolean;
 };
 
-const MARKS: Record<SessionView, MarkAction[]> = {
+/** 1 つでもまとめてでも、そのタブで付け外しできる印 */
+export const MARKS: Record<SessionView, MarkAction[]> = {
   [SessionView.UNSPECIFIED]: [],
   [SessionView.UNSORTED]: [LATER, DONE],
   [SessionView.LATER]: [DONE, back(SessionMark.LATER)],
@@ -103,17 +104,20 @@ export function standingOf(s: Session, latest: Latest | undefined): Standing {
   };
 }
 
-export type Recent = { id: string; note: string; undo?: MarkRequest; key: NonNullable<MarkRequest["key"]> };
+export type Recent = { id: string; note: string; undo?: MarkAction; keys: SessionKey[] };
 
-/** 一覧から消えた session への、この 10 分の操作。新しい順 */
+/** 一覧から消えた session への、この 10 分の操作。新しい順。同じ操作が続いたら 1 行にまとめ、まとめて戻せるようにする */
+const TOGETHER = 4;
 const RECENT_MS = 10 * 60_000;
 export function recentOf(latest: Map<string, Latest>, now: number): Recent[] {
-  const out: (Recent & { at: number })[] = [];
+  const out: (Recent & { at: number; key: SessionKey })[] = [];
   for (const { open, mark } of latest.values()) {
     if (mark?.key && mark.outcome === MarkOutcome.DONE && now - ms(mark.finishedAt) < RECENT_MS)
-      out.push({ id: mark.id, key: mark.key, note: markNote(mark), undo: mark.off ? undefined : mark, at: ms(mark.finishedAt) });
+      out.push({ id: mark.id, key: mark.key, keys: [mark.key], note: markNote(mark), undo: mark.off ? undefined : back(mark.mark), at: ms(mark.finishedAt) });
     if (open?.key && open.outcome === ResumeOutcome.OPENED && now - ms(open.finishedAt) < RECENT_MS)
-      out.push({ id: open.id, key: open.key, note: openNote(open), at: ms(open.finishedAt) });
+      out.push({ id: open.id, key: open.key, keys: [open.key], note: openNote(open), at: ms(open.finishedAt) });
   }
-  return out.sort((a, b) => b.at - a.at).slice(0, 5);
+  out.sort((a, b) => b.at - a.at);
+  const same = Map.groupBy(out, (r) => (r.undo ? r.note : r.id));
+  return [...same.values()].flatMap((rs) => (rs.length < TOGETHER ? rs : [{ ...rs[0]!, keys: rs.map((r) => r.key) }])).slice(0, 5);
 }

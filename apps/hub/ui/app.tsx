@@ -2,7 +2,7 @@ import { TransportProvider } from "@connectrpc/connect-query";
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { isTransient, isUnauthorized, RequestsProvider, token, transport, useMark, useRequests } from "./center.tsx";
+import { isTransient, isUnauthorized, RequestsProvider, token, transport, useMarkMany, useRequests } from "./center.tsx";
 import { Detail } from "./detail.tsx";
 import { idOf } from "./format.ts";
 import { List, TABS, useCount, type Tab } from "./list.tsx";
@@ -199,15 +199,19 @@ function RecentStrip() {
 }
 
 function RecentRow({ r }: { r: Recent }) {
-  const m = useMark();
+  const m = useMarkMany();
   const { names } = useRequests();
+  const [key] = r.keys;
+  const { undo } = r;
+  const failed = m.data?.[0];
   return (
     <li>
-      <a href={sessionHref(r.key)}>{names.get(idOf(r.key)) ?? `${r.key.machine} の ${r.key.sessionId.slice(0, 8)}`}</a>
-      <span>{m.error || r.note}</span>
-      {r.undo && (
-        <button type="button" disabled={m.busy} onClick={() => m.mark(r.key, { label: "", mark: r.undo!.mark, off: true })}>
-          未整理に戻す
+      {r.keys.length > 1 ? <b>{r.keys.length} 件</b> : <a href={sessionHref(key)}>{names.get(idOf(key)) ?? `${key!.machine} の ${key!.sessionId.slice(0, 8)}`}</a>}
+      <span>{failed ? failed.why : r.note}</span>
+      {undo && (
+        <button type="button" disabled={m.isPending} onClick={() => m.mutate({ keys: r.keys, action: undo })}>
+          {r.keys.length > 1 ? "まとめて" : ""}
+          {undo.label}
         </button>
       )}
     </li>

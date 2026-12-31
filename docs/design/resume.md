@@ -182,6 +182,11 @@ done so and told the center. It works for a machine that is away and for Devin t
 center, and can be taken back while it does. What was done in the last ten minutes stays above the list with a
 way back; after that the done tab has one on each row.
 
+Many can be marked at once: a checkbox on each row, Shift for a range, and one for all rows shown. Nothing beyond
+the rows on the page is ever picked, and nothing is ended by age: how long ago a session was used does not say
+whether it is over. Each is its own request, so one the center refuses stays picked with the reason while the rest go
+on. Four or more done the same way show as one line above the list, with one button to take them all back.
+
 The list comes a page of 50 at a time, newest first. The search is the center's (`ListSessions.query`), over
 every session and not only the rows on the page: a session matches when it holds every word, in its label,
 task, asked, last answer, cwd, machine, user or id. The tabs count what matches, so a search says which tab to
