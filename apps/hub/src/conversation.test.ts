@@ -116,13 +116,24 @@ test("the ending is what came after the last turn", () => {
   // opened again and talked in: how it ended before is not how it stopped now
   ask(30, "b");
   expect(ending()).toEqual({ reason: "", reaped: false, atMs: null });
-  // SIGTERM runs the SessionEnd hook too, so a reclaim comes with a reason that says nothing
-  end(40, "other");
-  reap(41);
+  // SIGTERM runs the SessionEnd hook too, so a reclaim comes with a reason that says nothing. It is recorded as
+  // soon as the signal is sent, before that hook runs
+  reap(40);
+  end(41, "other");
   expect(ending()).toEqual({ reason: "other", reaped: true, atMs: 41 });
-  // opened and closed without a word: the newest close counts
+  // opened again, not a word yet
+  const start = (at: number) => put(at, { hook_event_name: "SessionStart" });
+  start(42);
+  expect(ending()).toEqual({ reason: "", reaped: false, atMs: null });
+  // killed before its hook ran: the reason before the start is not this one's
+  reap(43);
+  expect(ending()).toEqual({ reason: "", reaped: true, atMs: 43 });
+  // a close right after a reclaim, with no start between them, is read as the same stop
   end(50, "prompt_input_exit");
-  expect(ending()).toEqual({ reason: "prompt_input_exit", reaped: false, atMs: 50 });
+  expect(ending()).toEqual({ reason: "prompt_input_exit", reaped: true, atMs: 50 });
+  start(55);
+  end(56, "logout");
+  expect(ending()).toEqual({ reason: "logout", reaped: false, atMs: 56 });
   // a close that gives no reason does not borrow the one before it
   put(60, { hook_event_name: "SessionEnd" });
   expect(ending()).toEqual({ reason: "", reaped: false, atMs: 60 });
