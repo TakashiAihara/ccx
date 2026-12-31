@@ -3,7 +3,7 @@ import { createConnectQueryKey, useMutation, useQuery } from "@connectrpc/connec
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { FleetService, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 import { MarkService, SessionMark, type RequestMarkRequest } from "@ccx/proto/ccx/v1/mark_pb.ts";
@@ -38,9 +38,11 @@ export const isUnauthorized = (e: unknown): boolean => ConnectError.from(e).code
 export const isTransient = (e: unknown): boolean => [Code.Unavailable, Code.Unknown, Code.Internal, Code.DeadlineExceeded].includes(ConnectError.from(e).code);
 export const errorText = (e: unknown): string => ConnectError.from(e).message;
 
-/** names は、画面に出た session の呼び名。一覧から消えた後も「さっきの操作」がその名で呼ぶ */
-type Requests = { latest: Map<string, Latest>; error: string; names: Map<string, string> };
-const RequestsContext = createContext<Requests>({ latest: new Map(), error: "", names: new Map() });
+type Requests = { latest: Map<string, Latest>; error: string; setName: (id: string, name: string) => void };
+const RequestsContext = createContext<Requests>({ latest: new Map(), error: "", setName: () => {} });
+/** 画面に出た session の呼び名。一覧から消えた後も「さっきの操作」がその名で呼ぶ。行は読まないので、増えても描き直さない */
+const NamesContext = createContext<ReadonlyMap<string, string>>(new Map());
+export const useNames = () => useContext(NamesContext);
 export const useRequests = (): Requests => useContext(RequestsContext);
 
 const MARKS = createConnectQueryKey({ schema: MarkService.method.listMarkRequests, cardinality: "finite" });
@@ -69,10 +71,15 @@ export function RequestsProvider({ children }: { children: ReactNode }) {
     if (before && !over.current.isSubsetOf(before)) void client.invalidateQueries({ queryKey: createConnectQueryKey({ schema: FleetService, cardinality: undefined }) });
   }, [client, opens.data, marks.data]);
 
-  const [names] = useState(() => new Map<string, string>());
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
+  const setName = useCallback((id: string, name: string) => setNames((old) => (old.get(id) === name ? old : new Map(old).set(id, name))), []);
   const failed = opens.error ?? marks.error;
-  const value = useMemo(() => ({ latest, error: failed ? errorText(failed) : "", names }), [latest, failed, names]);
-  return <RequestsContext value={value}>{children}</RequestsContext>;
+  const value = useMemo(() => ({ latest, error: failed ? errorText(failed) : "", setName }), [latest, failed, setName]);
+  return (
+    <RequestsContext value={value}>
+      <NamesContext value={names}>{children}</NamesContext>
+    </RequestsContext>
+  );
 }
 
 /** 印を頼む。依頼の一覧を読み直すまでを 1 つの操作にするので、その間にもう一度は押せない */
@@ -91,10 +98,10 @@ export type Actions = Standing & { busy: boolean; open: () => void; toggleMark: 
 
 export function useActions(s: Session): Actions {
   const client = useQueryClient();
-  const { latest, names } = useRequests();
+  const { latest, setName } = useRequests();
   const id = idOf(s.key);
   const name = nameOf(s);
-  useEffect(() => void names.set(id, name), [names, id, name]);
+  useEffect(() => setName(id, name), [setName, id, name]);
   const standing = standingOf(s, latest.get(id));
   const marking = useMark();
   const opening = useMutation(ResumeService.method.requestResume, { onSuccess: () => client.invalidateQueries({ queryKey: OPENS }) });

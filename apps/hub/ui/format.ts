@@ -43,5 +43,6 @@ const REASONS: Record<string, string> = {
 export function endingOf(e: Ending | undefined): string {
   if (e?.reaped) return "使われないまま時間が過ぎ、ccx-agent が止めた";
   if (e?.reason) return REASONS[e.reason] ?? e.reason;
+  if (e?.at) return REASONS.other!;
   return "終わりの知らせが届いていない";
 }

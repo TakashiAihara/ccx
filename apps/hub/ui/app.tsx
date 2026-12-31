@@ -2,7 +2,7 @@ import { TransportProvider } from "@connectrpc/connect-query";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { isTransient, isUnauthorized, RequestsProvider, token, transport, useMark, useRequests } from "./center.tsx";
+import { isTransient, isUnauthorized, RequestsProvider, token, transport, useMark, useNames, useRequests } from "./center.tsx";
 import { Detail } from "./detail.tsx";
 import { idOf } from "./format.ts";
 import { List, TABS, useCount, type Tab } from "./list.tsx";
@@ -201,7 +201,7 @@ function RecentStrip() {
 
 function RecentRow({ r }: { r: Recent }) {
   const m = useMark();
-  const { names } = useRequests();
+  const names = useNames();
   return (
     <li>
       <a href={sessionHref(r.key)}>{names.get(idOf(r.key)) ?? `${r.key.machine} の ${r.key.sessionId.slice(0, 8)}`}</a>
