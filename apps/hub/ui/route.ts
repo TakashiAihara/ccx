@@ -4,7 +4,7 @@ type Key = { machine: string; user: string; sessionId: string };
 export type Route = { at: "list"; tab: string; query: string } | { at: "session"; key: Key };
 
 export function readRoute(hash: string): Route {
-  const [path = "", search = ""] = hash.replace(/^#\/?/, "").split("?", 2);
+  const [, path = "", search = ""] = /^#?\/?([^?]*)\??(.*)$/s.exec(hash) ?? [];
   const [head = "", ...rest] = path.split("/");
   if (head === "session" && rest.length === 3) {
     const [machine, user, sessionId] = rest.map(decode);

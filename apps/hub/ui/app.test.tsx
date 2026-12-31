@@ -24,6 +24,8 @@ let root: Root | undefined;
 let calls: string[];
 /** 次から断る method */
 let refuse: string;
+/** 答えが遅れる method */
+let late: string;
 /** 印の依頼に答える前に、agent がもう片付けている */
 let quick: boolean;
 let seq = 0;
@@ -68,6 +70,7 @@ function serve(token?: string): void {
     async fetch(req) {
       const method = new URL(req.url).pathname.split("/").at(-1)!;
       calls.push(method);
+      if (method === late) await Bun.sleep(150);
       if (method === refuse) return new Response('{"code":"internal","message":"no room"}', { status: 500, headers: { "content-type": "application/json" } });
       const res = await app.fetch(req);
       if (quick && method === "RequestMark") await agentMarks();
@@ -79,6 +82,7 @@ function serve(token?: string): void {
 beforeEach(async () => {
   calls = [];
   refuse = "";
+  late = "";
   quick = false;
   db = openDb(":memory:");
   dir = await mkdtemp(join(tmpdir(), "ccx-ui-app-"));
@@ -285,6 +289,25 @@ test("a mark done before the page saw it waiting still takes the row away at onc
   quick = true;
   await click(button("終わり", rows().find((r) => r.textContent!.includes("alpha"))));
   await until("the row left", () => names().join() === "beta");
+});
+
+test("what was just done goes by its name also when the list comes later", async () => {
+  session(uuid(1), { label: "alpha" });
+  running();
+  await open();
+  await until("the row", () => rows().length === 1);
+  await click(button("終わり"));
+  await agentMarks();
+  await until("the row left", () => rows().length === 0);
+  await React.act(async () => root!.unmount());
+  void server.stop(true);
+
+  late = "ListSessions";
+  await open("#/done");
+  await until("the strip", () => $$(".recent a").length === 1);
+  expect(rows()).toHaveLength(0);
+  await until("the row", () => rows().length === 1);
+  expect($$(".recent a").map((a) => a.textContent)).toEqual(names());
 });
 
 test("what waits can be called off, and a done session can be put back from its tab", async () => {
