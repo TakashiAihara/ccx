@@ -193,6 +193,24 @@ describe("宣言状態の写し (session_state) の作り直し", () => {
     });
   });
 
+  test("ccx-agent が止まっていた間の prompt は、後で届いても、その後に付けた later を消さない", () => {
+    withFile((path) => {
+      const a = openDb(path);
+      const hex = (NOW - 2_000).toString(16).padStart(12, "0");
+      const late = { ...ev({ session_id: "s", hook_event_name: "UserPromptSubmit", prompt: "q" }), eventId: `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-000000000001`, receivedAtMs: NOW };
+      ingest(a, [state("s", { later: { at: new Date(NOW - 1_000).toISOString(), note: "" } }), late]);
+      const view = (db: Db) => listSessions(db, { limit: 9, nowMs: NOW })[0]!.view;
+      expect(view(a)).toBe("later");
+      a.$client.exec("DELETE FROM session_digest; DELETE FROM session_digest_mark");
+      a.$client.close();
+      const b = openDb(path);
+      expect(view(b)).toBe("later");
+      ingest(b, [ev({ session_id: "s", hook_event_name: "UserPromptSubmit", prompt: "go on" }, { receivedAtMs: NOW })]);
+      expect(view(b)).toBe("unsorted");
+      b.$client.close();
+    });
+  });
+
   test("有限でない rev は 0 とみなし、後の印を締め出さない", () => {
     const huge = { ...state("s", {}), payload: new TextEncoder().encode('{"session_id":"s","state":{"label":"huge"},"rev":1e400}') };
     ingest(db, [seen("s"), huge]);

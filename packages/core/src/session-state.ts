@@ -194,6 +194,8 @@ export const isEmptyDeclared = (s: DeclaredState) =>
 
 /** 立っている flag の名前。`ls` の列と JSON の両方で使う */
 export const flagsOf = (s: DeclaredState): Flag[] => FLAGS.filter((f) => s[f]);
+/** 付いている印の名前。人が読む一覧の列に使う */
+export const marksOf = (s: DeclaredState): Mark[] => MARKS.filter((m) => s[m]);
 
 /** 保存先から来た JSON を、欠けた鍵を埋めて DeclaredState にする */
 export function normalizeDeclared(raw: unknown): DeclaredState {

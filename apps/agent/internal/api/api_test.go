@@ -1034,3 +1034,33 @@ func TestSessionServiceOnlyOnTheUnixSocket(t *testing.T) {
 		t.Errorf("GetSessionStatus over the same TCP listener: %v", err)
 	}
 }
+
+// later is a time and one line; a first line that is not a time is no mark, and a
+// note that breaks the rule reads as no note (packages/core/src/session-state.ts).
+func TestReadDeclaredLater(t *testing.T) {
+	const at = "2026-12-30T01:02:03.000Z"
+	for _, c := range []struct{ body, at, note string }{
+		{at + "\nask first\n", at, "ask first"},
+		{at + "\n\n", at, ""},
+		{at, at, ""},
+		{at + "\ntwo\nlines\n", at, ""},
+		{at + "\n" + strings.Repeat("あ", 500), at, strings.Repeat("あ", 500)},
+		{at + "\n" + strings.Repeat("あ", 501), at, ""},
+		{"soon\nask first\n", "", ""},
+		{"", "", ""},
+	} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "later"), c.body)
+		st, _, err := ReadDeclared(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if st.LaterAt != nil {
+			got = st.LaterAt.AsTime().Format("2006-01-02T15:04:05.000Z")
+		}
+		if got != c.at || st.LaterNote != c.note {
+			t.Errorf("%.40q read as %q %.40q, want %q %.40q", c.body, got, st.LaterNote, c.at, c.note)
+		}
+	}
+}

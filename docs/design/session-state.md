@@ -36,6 +36,8 @@ manager's (`scope.md`). It and `archived` exclude each other, so setting one cle
 the session is asked something after it was said, because then it was picked up. Whoever reads it decides that, by
 comparing the two times; the file only records what was said. The comparison is with the last ask and not the last
 answer: a session told "mark this for later" sets the mark in the middle of a turn, and its own answer always comes after.
+The ask counts from when its hook ran (the time in its event id), not from when `ccx-agent` passed it on, which can be
+much later if the agent was down.
 
 There is no other flag on purpose. The top-level keys are the ones ccx defines — it acts on them
 (`archived`: `ccx-agent` and the `--archived` selectors; `later`: the center, which lists it apart; `pinned`: `ccx-agent`'s reaper; `heartbeat`: `ccx-agent`) or gives them a
