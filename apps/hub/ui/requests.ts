@@ -77,9 +77,11 @@ export function standingOf(s: Session, latest: Latest | undefined): Standing {
   // 効いた印は、一覧の分け方がもう語っている
   const spoken = mark && mark.outcome !== MarkOutcome.DONE ? mark : undefined;
   const markLast = spoken && !(open && ms(open.requestedAt) > ms(spoken.requestedAt));
+  // 待っている依頼の具合が先。終わった依頼の結果は、いま開けない理由があるならそちらに譲る
+  const opening = open && openPending(open);
   return {
-    note: markLast ? markNote(spoken) : open ? openNote(open) : refusal,
-    canOpen: refusal === "" && !archived && !(open && openPending(open)),
+    note: markLast ? markNote(spoken) : opening ? openNote(open) : refusal || (open ? openNote(open) : ""),
+    canOpen: refusal === "" && !archived && !opening,
     mark: { off: willBeDone, label: !willBeDone ? "終わり" : archived ? "未整理に戻す" : "取り消す" },
   };
 }
