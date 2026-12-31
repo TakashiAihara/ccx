@@ -359,6 +359,33 @@ test("many are picked at once, a range with Shift, and marked together; so is th
   await until("all are back", () => rows().length === 6);
 });
 
+test("a row that left the list and came back is not picked", async () => {
+  for (let i = 1; i <= 3; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 3);
+  await click(box("s1"));
+  await click(box("s2"));
+  await type("input[type=search]", "s1");
+  await until("only s1", () => names().join() === "s1");
+  await type("input[type=search]", "");
+  await until("all again", () => rows().length === 3);
+  expect(pickedNames()).toEqual(["s1"]);
+});
+
+test("a token that stops being good brings the gate when many are asked for, and stops the rest", async () => {
+  for (let i = 1; i <= 8; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open("", { token: TOKEN, saved: TOKEN });
+  await until("the rows", () => rows().length === 8);
+  await click(all());
+  localStorage.setItem("ccx-center-token", "changed-elsewhere-0123");
+  await click(button("まとめて終わり"));
+  await until("the gate", () => document.body.textContent!.includes("断られました"));
+  // the first refusal is enough: what was still in line is not asked for
+  expect(calls.filter((c) => c === "RequestMark").length).toBeLessThan(8);
+});
+
 test("what could not be asked for stays picked, with the reason; what left the list does not", async () => {
   for (let i = 1; i <= 3; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
   running();

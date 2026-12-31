@@ -34,9 +34,10 @@ export function List({ tab, query }: { tab: Tab; query: string }) {
   const sessions = [...new Map((q.data?.pages ?? []).flatMap((p) => p.sessions).map((s) => [idOf(s.key), s] as const)).values()];
   const total = q.data?.pages.at(-1)?.totalSize ?? 0;
 
-  // 選んだものは id で覚える。読み直して一覧から消えたものは、選んでいないのと同じ
+  // 選んだものは id で覚える。一覧から消えたものは忘れる: 後で戻ってきたときに、選んだ覚えのないまま次の操作に入らないように
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const chosen = sessions.filter((s) => picked.has(idOf(s.key)));
+  if (chosen.length < picked.size) setPicked(new Set(chosen.map((s) => idOf(s.key))));
   const last = useRef("");
   const pick = (id: string, on: boolean, range: boolean) => {
     const ids = sessions.map((s) => idOf(s.key));

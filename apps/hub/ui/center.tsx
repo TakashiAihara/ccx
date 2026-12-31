@@ -101,6 +101,11 @@ export function useMarkMany() {
           try {
             await callUnaryMethod(to, MarkService.method.requestMark, { key, mark, off });
           } catch (e) {
+            // token が断られたなら残りも同じ。失敗として投げれば、token を聞く画面に替わる
+            if (isUnauthorized(e)) {
+              queue.length = 0;
+              throw e;
+            }
             failed.push({ key, why: errorText(e) });
           }
         }

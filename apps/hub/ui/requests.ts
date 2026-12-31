@@ -114,7 +114,7 @@ export function standingOf(s: Session, latest: Latest | undefined): Standing {
 
 export type Recent = { id: string; note: string; undo?: MarkAction; keys: SessionKey[] };
 
-/** 一覧から消えた session への、この 10 分の操作。新しい順。同じ操作が続いたら 1 行にまとめ、まとめて戻せるようにする */
+/** 一覧から消えた session への、この 10 分の操作。新しい順。同じ操作が多ければ、いちばん新しいものの所で 1 行にまとめ、まとめて戻せるようにする */
 const TOGETHER = 4;
 const RECENT_MS = 10 * 60_000;
 export function recentOf(latest: Map<string, Latest>, now: number): Recent[] {
@@ -128,6 +128,7 @@ export function recentOf(latest: Map<string, Latest>, now: number): Recent[] {
       out.push({ id: open.id, key: open.key, keys: [open.key], note: openNote(open), at: ms(open.finishedAt) });
   }
   out.sort((a, b) => b.at - a.at);
-  const same = Map.groupBy(out, (r) => r.note);
+  // 文が同じでも戻し方が違えば別の操作: 「戻せませんでした」は、どちらの印でも同じ文になる
+  const same = Map.groupBy(out, (r) => `${r.undo?.mark ?? ""} ${r.note}`);
   return [...same.values()].flatMap((rs) => (rs.length < TOGETHER ? rs : [{ ...rs[0]!, keys: rs.map((r) => r.key) }])).slice(0, 5);
 }
