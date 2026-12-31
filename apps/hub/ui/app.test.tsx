@@ -49,6 +49,7 @@ beforeAll(async () => {
   React = await import("react");
   ({ createRoot } = await import("react-dom/client"));
   ({ App } = await import("./app.tsx"));
+  (await import("./center.tsx")).pace.pendingMs = 100;
 });
 afterAll(() => {
   for (const [n, d] of saved) {
@@ -195,6 +196,42 @@ test("a search asks the center, narrows the counts too, and stays in the address
   await until("no row", () => text().includes("当たるセッションはありません"));
 });
 
+test("opening a session right after typing stays there; the search goes on when back", async () => {
+  session(uuid(1), { label: "alpha" });
+  session(uuid(2), { label: "beta" });
+  await open();
+  await until("two rows", () => rows().length === 2);
+  await type("input[type=search]", "beta");
+  await go(`#/session/m1/dev/${uuid(1)}`);
+  await React.act(() => Bun.sleep(400));
+  expect(location.hash).toContain("#/session/");
+  await go("#/unsorted");
+  await until("the search", () => names().join() === "beta");
+});
+
+test("a failed mark does not hide the Open pressed after it", async () => {
+  session(uuid(1), { label: "alpha" });
+  running();
+  await open();
+  await until("the row", () => rows().length === 1);
+  refuse = "RequestMark";
+  await click(button("終わり"));
+  await until("the refusal", () => text().includes("no room"));
+  await click(button("続きを開く"));
+  await until("it waits", () => text().includes("m1 の ccx-agent を待っています"));
+  expect(text()).not.toContain("no room");
+});
+
+test("a token that stops being good brings the gate at the press, not at the next reading", async () => {
+  session(uuid(1), { label: "alpha" });
+  running();
+  await open("", { token: TOKEN, saved: TOKEN });
+  await until("the row", () => rows().length === 1);
+  localStorage.setItem("ccx-center-token", "changed-elsewhere-0123");
+  await click(button("終わり"));
+  await until("the gate", () => document.body.textContent!.includes("断られました"));
+});
+
 test("a page at a time, up to the last session", async () => {
   for (let i = 1; i <= 60; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY + i * 1000 });
   await open();
@@ -223,7 +260,13 @@ test("Done waits on the machine, then the row leaves and can be brought back", a
   await until("the row left", () => names().join() === "beta");
   expect($$(".recent li").map((l) => l.textContent)).toEqual(["alpha終わりにしました未整理に戻す"]);
   await click(button("未整理に戻す"));
-  await until("the request is there", () => calls.filter((c) => c === "RequestMark").length === 2);
+  // the session is on no list but the done one, so the strip says how the way back stands
+  const strip = () => $$(".recent li").map((l) => l.textContent).join();
+  await until("the way back waits", () => strip().includes("未整理に戻す依頼が"));
+  await agentMarks(false);
+  await until("it failed", () => strip() === "alpha未整理に戻せませんでした: disk full未整理に戻す");
+  await click(button("未整理に戻す"));
+  await until("it waits again", () => strip().includes("未整理に戻す依頼が"));
   await agentMarks();
   await until("it is back", () => rows().length === 2);
 });
