@@ -100,16 +100,17 @@ const AT_ONCE = 6;
 export function useMarkMany() {
   const client = useQueryClient();
   const to = useTransport();
-  const { latest } = useRequests();
   return useMutationOf({
     mutationFn: async ({ keys, action: { mark, off } }: { keys: SessionKey[]; action: MarkAction }) => {
       const queue = [...keys];
       const failed: { key: SessionKey; why: string }[] = [];
+      // 画面が持っている依頼の一覧は、別のタブや CLI が置いたものをまだ知らないことがあるので、いま読む
+      const now = off ? callUnaryMethod(to, MarkService.method.listMarkRequests, { limit: 1000 }).then((r) => latestById([], r.requests)) : undefined;
       const work = async () => {
         for (let key = queue.shift(); key; key = queue.shift()) {
           try {
             // 印を外す依頼は、別の印を付ける依頼には取って代わらない。未整理に戻すなら、待っているそれも取り消す
-            const waits = latest.get(idOf(key))?.mark;
+            const waits = (await now)?.get(idOf(key))?.mark;
             if (off && waits && !waits.finishedAt && !waits.off && waits.mark !== mark) await callUnaryMethod(to, MarkService.method.requestMark, { key, mark: waits.mark, off });
             await callUnaryMethod(to, MarkService.method.requestMark, { key, mark, off });
           } catch (e) {

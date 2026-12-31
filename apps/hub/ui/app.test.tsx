@@ -371,6 +371,13 @@ test("a session goes to later with a word on what is next, which can be rewritte
 
 const box = (label: string) => document.querySelector<HTMLInputElement>(`main:not([hidden]) input[aria-label="${label} を選ぶ"]`)!;
 const all = () => document.querySelector<HTMLInputElement>("main:not([hidden]) .many input")!;
+const rpc = (m: string, body: object) =>
+  fetch(`http://127.0.0.1:${server.port}/ccx.v1.MarkService/${m}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+/** center にある印の依頼: session の番号、印、外すかどうか */
+const asked = async () => {
+  const { requests } = (await rpc("ListMarkRequests", {})) as { requests: { mark: string; off?: boolean; key: { sessionId: string } }[] };
+  return requests.map((r) => `${Number(r.key.sessionId.slice(-1))} ${r.mark.slice(13)} ${r.off === true}`).sort();
+};
 const pickedNames = () => $$("main:not([hidden]) .row.picked .name").map((n) => n.textContent);
 const shiftClick = (e: Element) =>
   React.act(async () => void e.dispatchEvent(new (win as unknown as { MouseEvent: typeof MouseEvent }).MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true })));
@@ -481,10 +488,20 @@ test("putting many back to unsorted calls off what waits to end one of them", as
   await click(all());
   await click(button("まとめて未整理に戻す"));
   await until("nothing picked", () => pickedNames().length === 0);
-  const { requests } = await fetch(`http://127.0.0.1:${server.port}/ccx.v1.MarkService/ListMarkRequests`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then(
-    (r) => r.json() as Promise<{ requests: { mark: string; off?: boolean; key: { sessionId: string } }[] }>,
-  );
-  expect(requests.map((r) => `${Number(r.key.sessionId.slice(-1))} ${r.mark.slice(13)} ${r.off === true}`).sort()).toEqual(["1 ARCHIVED true", "1 LATER true", "2 LATER true"]);
+  expect(await asked()).toEqual(["1 ARCHIVED true", "1 LATER true", "2 LATER true"]);
+});
+
+test("putting many back knows of a request put elsewhere since the page last read them", async () => {
+  session(uuid(1), { label: "s1" });
+  mark(uuid(1), false, "s1", {}, "");
+  running();
+  await open("#/later");
+  await until("the row", () => rows().length === 1);
+  await rpc("RequestMark", { key: { machine: "m1", user: "dev", sessionId: uuid(1) }, mark: "SESSION_MARK_ARCHIVED" });
+  await click(all());
+  await click(button("まとめて未整理に戻す"));
+  await until("nothing picked", () => pickedNames().length === 0);
+  expect(await asked()).toEqual(["1 ARCHIVED true", "1 LATER true"]);
 });
 
 test("a mark that failed, or that the center refused, says why on its row and can be asked for again", async () => {
