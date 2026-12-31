@@ -291,6 +291,18 @@ test("a mark done before the page saw it waiting still takes the row away at onc
   await until("the row left", () => names().join() === "beta");
 });
 
+test("a mark the agent has taken no longer reads as waiting for it", async () => {
+  session(uuid(1), { label: "alpha" });
+  running();
+  await open();
+  await until("the row", () => rows().length === 1);
+  await click(button("終わり"));
+  await until("it waits", () => text().includes("ccx-agent を待っています"));
+  await fetch(`http://127.0.0.1:${server.port}/ccx.v1.MarkService/ClaimMark`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"machine":"m1","user":"dev"}' });
+  await until("it is taken", () => text().includes("m1 の ccx-agent が受け取りました"));
+  expect(text()).not.toContain("ccx-agent を待っています");
+});
+
 test("what was just done goes by its name also when the list comes later", async () => {
   session(uuid(1), { label: "alpha" });
   running();
