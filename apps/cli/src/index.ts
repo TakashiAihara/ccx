@@ -25,7 +25,7 @@ import {
   type Goal,
   type PrIntent,
   claudeHome,
-  flagsOf,
+  marksOf,
   localOrigin,
   localTranscripts,
   normalizeDeclared,
@@ -466,12 +466,13 @@ session
         s.key?.machine ?? "?",
         s.key?.user ?? "?",
         lifecycle,
-        state ? flagsOf(state).join(",") : "",
+        state ? marksOf(state).join(",") : "",
         String(s.eventCount),
         humanSince(last),
         s.lastHook,
         s.cwd,
         // 見出しの無い表で、隣の label (自由文) と読み分けられるよう名前を付ける
+        state?.later?.note ? `next:${state.later.note}` : "",
         state?.role ? `role:${state.role}` : "",
         state?.label ?? "",
       ];

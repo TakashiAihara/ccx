@@ -168,6 +168,9 @@ test("別のマシンの session の「あとで」は、時刻も 1 行も ls �
     ingest(db, [{ eventId: `e${seq}`, machine: "m2", user: "dev", seq, receivedAtMs: Date.now(), producer, payload: new TextEncoder().encode(JSON.stringify({ session_id: B, ...payload })) }]);
   put(1, Producer.CLAUDE_CODE_HOOK, { hook_event_name: "Stop", cwd: "/w" });
   put(2, Producer.CCX_SESSION_STATE, { state: { archived: false, later: { at, note: "ask first" } }, rev: 1 });
+  const said = (await session(["ls"])).stdout;
+  expect(said).toContain("later");
+  expect(said).toContain("next:ask first");
   const r = await session(["ls", "--json"]);
   expect((JSON.parse(r.stdout) as { state: { later: unknown } }[]).map((s) => s.state.later)).toEqual([{ at, note: "ask first" }]);
 });
