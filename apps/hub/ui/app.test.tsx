@@ -360,6 +360,35 @@ test("Open puts a request, and is off where ccx cannot open", async () => {
   expect(calls).toContain("RequestResume");
 });
 
+test("why a session cannot be opened now comes before how an older try went", async () => {
+  session(uuid(1), { label: "away", machine: "m2" });
+  await open();
+  await until("the row", () => rows().length === 1);
+  const rpc = (m: string, body: object) =>
+    fetch(`http://127.0.0.1:${server.port}/ccx.v1.ResumeService/${m}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<{ request: { id: string; claimToken: string } }>);
+  await rpc("RequestResume", { key: { machine: "m2", user: "dev", sessionId: uuid(1) } });
+  const { request: r } = await rpc("ClaimResume", { machine: "m2", user: "dev" });
+  await rpc("FinishResume", { id: r.id, claimToken: r.claimToken, outcome: "RESUME_OUTCOME_FAILED", detail: "no pane", exitCode: 1 });
+  await React.act(async () => root?.unmount());
+  const div = document.body.appendChild(document.createElement("div"));
+  await React.act(async () => {
+    root = createRoot(div);
+    root.render(<App />);
+  });
+  await until("the row", () => rows().length === 1 && calls.filter((c) => c === "ListResumeRequests").length > 1);
+  await React.act(() => Bun.sleep(100));
+  expect(text()).toContain("m2 から 5 分以上知らせが無く");
+  expect(text()).not.toContain("no pane");
+});
+
+test("a session longer than the page can read says so", async () => {
+  session(uuid(1), { turns: 1002 });
+  await open(`#/session/m1/dev/${uuid(1)}`);
+  await until("the note", () => text().includes("この前に 902 往復あります"));
+  await click(button("前の往復も読む"));
+  await until("the end of it", () => text().includes("この前に 2 往復あります。この画面で読めるのは"));
+});
+
 test("the detail shows how it began and where it stopped, and opens the turns between", async () => {
   session(uuid(1), { label: "long", turns: 9 });
   put(uuid(1), Date.now() - 1000, { hook_event_name: "SessionEnd", reason: "logout" });
