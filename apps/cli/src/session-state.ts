@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 
 import {
+  assertNote,
   claudeHome,
   flagsOf,
   isMark,
@@ -353,6 +354,8 @@ export function registerSessionState(session: Command): void {
     .action(async (mark: string, ids: string[], o) => {
       if (!isMark(mark)) throw new Error(`unknown mark ${mark}; one of ${MARKS.join(", ")}`);
       if (o.note !== undefined && (mark !== "later" || o.off)) throw new Error("--note goes with setting later");
+      // Said here also for another machine: a refusal by the center would read as a center that did not answer
+      if (o.note !== undefined) assertNote(o.note);
       if (o.machine || o.user) {
         const cfg = await loadConfig();
         if (isRemote({ machine: o.machine, user: o.user }, localOrigin(cfg.machine))) {

@@ -127,6 +127,9 @@ export const ROLE_RULE = "one line: no newline, tab or other control character";
 /** later の note も 1 行に限る (role と同じ規則)。一覧の 1 行に出すもので、メモ帳ではない */
 export const LATER_NOTE_MAX = 500;
 const isNote = (v: unknown): v is string => typeof v === "string" && ROLE.test(v) && v.length <= LATER_NOTE_MAX;
+export function assertNote(note: string): void {
+  if (!isNote(note)) throw new Error(`invalid note ${JSON.stringify(note)}: ${ROLE_RULE}, at most ${LATER_NOTE_MAX} characters`);
+}
 const asLater = (at: unknown, note: unknown): Later | null =>
   typeof at === "string" && !Number.isNaN(Date.parse(at)) ? { at, note: isNote(note) ? note.trim() : "" } : null;
 
@@ -327,7 +330,7 @@ export async function writeDeclared(sessionId: string, patch: DeclaredPatch, hom
   // trim の後に判定する: 読み手は trim した値を見るので、末尾の改行だけの "worker\n" は "worker" として通す
   if (patch.role !== undefined && !ROLE.test(patch.role)) throw new Error(`invalid role ${JSON.stringify(patch.role)}: ${ROLE_RULE}`);
 
-  if (patch.later && !isNote(patch.later.note)) throw new Error(`invalid note ${JSON.stringify(patch.later.note)}: ${ROLE_RULE}, at most ${LATER_NOTE_MAX} characters`);
+  if (patch.later) assertNote(patch.later.note);
 
   const dir = sessionDir(sessionId, home);
   await mkdir(dir, { recursive: true });
