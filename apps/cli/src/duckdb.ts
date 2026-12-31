@@ -6,13 +6,14 @@ import { join } from "node:path";
 
 import type { DuckDBConnection } from "@duckdb/node-api";
 
-import { normalizePrefix, S3_REGION, s3AccessKeyId, type TranscriptStore } from "@ccx/core";
+import { couldBeUuidPrefix, normalizePrefix, S3_REGION, s3AccessKeyId, type TranscriptStore } from "@ccx/core";
 
 import { httpfs, libduckdb, meta } from "./duckdb-assets.ts";
 
 /**
  * 同梱した DuckDB を開き、保存先の transcript を `transcripts` / `history` view として、
- * session の宣言状態 (state.json。label / label の履歴 / metadata) を `sessions` view として見せる。
+ * session の宣言状態 (state.json。label / label の履歴 / metadata) を `sessions` view として、
+ * Devin CLI の記録 (transcript.json) を `devin_steps` view として見せる。
  *
  * `@duckdb/node-bindings` の duckdb.node は薄い shim で、隣にあるはずの libduckdb を
  * SONAME で dlopen する。単一バイナリの中には「隣」が無いので、先に同梱の実体を
@@ -92,8 +93,12 @@ export async function openDuckDB(store: TranscriptStore, opts: OpenOptions = {})
   );
   const base = `s3://${store.bucket}/${normalizePrefix(store.prefix)}transcripts`;
   // session を渡されたら glob で絞る。read_json は glob に当たったファイルしか取りに行かない
-  const sessionGlob = opts.session ? `session_id=${opts.session.replaceAll("*", "")}*` : "*";
+  // 先頭一致は UUID だけで、Devin の id は完全な形でだけ当てる (resolveSessionId と同じ規則)
+  const sid = opts.session?.replaceAll("*", "").toLowerCase();
+  const sessionGlob = sid ? `session_id=${sid}${couldBeUuidPrefix(sid) ? "*" : ""}` : "*";
   const files = `${base}/machine=*/user=*/${sessionGlob}/transcript.jsonl`;
+  const devinFiles = `${base}/machine=*/user=*/session_id=${sid || "*"}/transcript*.json`;
+  const empty = () => new EmptyStore(opts.session ? `${base} for session ${opts.session}` : base);
   // machine / user / session_id come from the segments after `base`, never from the prefix (#171): hive_partitioning
   // takes the first `key=value` in the whole path, so no view reads the hive columns DuckDB adds on its own.
   // The regexp is tied to the file at the end of the path: a glob `*` stays within one segment, so the three
@@ -108,6 +113,7 @@ export async function openDuckDB(store: TranscriptStore, opts: OpenOptions = {})
   const reader = `filename=${q(PATH)}, ${maxObject}`;
   // maximum_object_size: tool の出力を抱えた行が 16 MB の既定を超える (手元の 26 本で最大 3.8 MB。上限は 256 MB)。
   // CREATE VIEW は作る時点で glob を解決するので、空の保存先ではここで止まる — 「壊れた」ではなく「まだ無い」と言う
+  let onlyDevin = false;
   try {
     // `lines`: 1 行 = 1 レコードの生 JSON。文字列検索はこちらで行う。`transcripts` (構造化) は
     // 標本に出た全レコード種別のキーを持つ struct になり、to_json すると無いキーが
@@ -116,9 +122,21 @@ export async function openDuckDB(store: TranscriptStore, opts: OpenOptions = {})
       `CREATE VIEW lines AS SELECT ${cols(tPart)}, json FROM read_json_objects(${q(files)}, format='newline_delimited', ${reader})`,
     );
   } catch (e) {
-    if (/No files found/i.test(String(e))) throw new EmptyStore(opts.session ? `${base} for session ${opts.session}` : base);
-    throw e;
+    if (!/No files found/i.test(String(e))) throw e;
+    // Claude Code の記録が無くても、Devin の記録があれば空ではない (#349)
+    if (Number((await c.runAndReadAll(`SELECT count(*) AS n FROM glob(${q(devinFiles)})`)).getRowObjects()[0]!.n) === 0) throw empty();
+    onlyDevin = true;
+    await c.run(`CREATE VIEW lines AS SELECT '' AS session_id, '' AS machine, '' AS "user", NULL::JSON AS json WHERE false`);
   }
+  // 1 つの JSON に全部の step が入っているので、step ごとに 1 行へ開く。`transcript*.json` は今の写しと、縮む前の写し
+  // (transcript-<sha256>.json)。transcript.jsonl には当たらない。read_text は glob が空なら 0 行。壊れた 1 件は TRY で
+  // それだけ落ちる: 他の view と同じ `WHERE json_valid(content)` では DuckDB が中身を溜め込み、1500 本 / 650 MB で 2.8 GB
+  // 使った (TRY なら 0.1 GB。2026-12-31)
+  await c.run(
+    `CREATE VIEW devin_steps AS SELECT ${cols(tail("transcript[^/]*\\.json"))}, regexp_extract(${PATH}, '[^/]+$') AS file,
+            unnest(TRY(json_extract(content, '$.steps[*]'))) AS json
+     FROM (SELECT filename AS ${PATH}, content FROM read_text(${q(devinFiles)}))`,
+  );
   // 宣言状態は印を付けた session にしか無い。read_text は glob に何も当たらなければ 0 行を返す (エラーにならない)。
   // read_json_objects ではなく read_text + json_valid: 壊れた state.json が 1 つあると read_json_objects は
   // クエリ全体を止め、既定の検索 (transcript も含む) が丸ごと落ちる。壊れたものはその 1 件だけ落とす。
@@ -151,6 +169,7 @@ export async function openDuckDB(store: TranscriptStore, opts: OpenOptions = {})
   // Last, so the probe binds the query with every other view in place: a query reading `sessions` or `history` would
   // otherwise fail to bind on them with a Catalog Error and build this view for nothing
   if (opts.withTranscripts === true || (opts.withTranscripts && (await references(c, opts.withTranscripts.sql, "transcripts")))) {
+    if (onlyDevin) throw new Error("the store holds only Devin transcripts, and `transcripts` is built from Claude Code's; query `devin_steps` instead");
     // The schema comes from the first 32 files in listing (path) order (up to sample_size records), not from every file:
     // on 1304 files, union_by_name
     // passed 3 GB within 5 seconds before the query ran and was still growing (2026-11-17, #300), and so did

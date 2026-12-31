@@ -1,4 +1,5 @@
 export * from "./config.ts";
+export * from "./devin-transcript.ts";
 export * from "./dirid.ts";
 export * from "./gc.ts";
 export * from "./git.ts";

@@ -21,6 +21,7 @@ import {
   runningSessionIds,
   TranscriptClient,
   couldBeUuidPrefix,
+  DEVIN_SESSION_ID,
   isSessionId,
   writeDeclared,
   type DeclaredState,
@@ -174,6 +175,9 @@ export async function lifecycleOf(
 ): Promise<Lifecycle> {
   if (running.has(sessionId)) return "running";
   if (hasTranscript) return "ended";
+  // running と hasTranscript は Claude Code のものしか見ていない。保存先に写しがあるだけで、手元で動いている Devin の
+  // session を remote と言わない (#349)。同じ名前の別マシンの session は別の会話でもある
+  if (DEVIN_SESSION_ID.test(sessionId)) return "unknown";
   if (!store) return "unknown";
   try {
     const there = origin ? await store.inStore(sessionId, origin) : (await store.find(sessionId)) !== null;

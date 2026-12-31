@@ -239,6 +239,12 @@ ccx tr search --sql "SELECT machine, count(*) FROM transcripts GROUP BY 1"
 ccx tr stats                  # per day: how often you typed, cut in, pressed Esc or refused a tool (columns: docs/design/transcript-store.md)
 ```
 
+Devin CLI sessions are taken too: `--ended`, `--archived` and ids (their whole name, like `aback-ring`)
+cover them in `push` and `prune`, and `search` reads both. `prune` deletes only
+`~/.local/share/devin/cli/transcripts/<id>.json`; Devin resumes from its own `sessions.db`, which ccx
+never writes. Devin keeps only the newest transcripts itself, so push them before they go
+(`docs/design/transcript-store.md`).
+
 The store is the center's own object API (an `http(s)://` `CCX_HUB_URL` is enough — to reach it from
 another machine the center must be bound beyond loopback, see `apps/hub/README.md`); there is no
 setting for another S3. Where inside it the objects go is `CCX_TRANSCRIPT_BUCKET` /
@@ -252,8 +258,8 @@ file, plus `tool-results/`, `subagents/`, `workflows/`, `session.json`, `state.j
 append-only `history/` of every push and pull).
 `search` needs nothing installed: `ccx` carries DuckDB and its `httpfs` extension and writes them to
 `~/.cache/ccx/duckdb/<version>-<platform>-<arch>/` on first use (the binary is ~175 MB for that
-reason). `--sql` gets four views, `transcripts`, `lines` (one raw JSON record per row), `history` and
-`sessions` (label, label history and metadata per session), with `machine` / `user` / `session_id` as columns. The text search also hits
+reason). `--sql` gets five views, `transcripts`, `lines` (one raw JSON record per row), `devin_steps` (the same for
+Devin CLI), `history` and `sessions` (label, label history and metadata per session), with `machine` / `user` / `session_id` as columns. The text search also hits
 a session's current and past labels and its metadata values. Linux is measured; macOS `search` is not yet expected to work (#125); Windows is not a
 target. See `docs/design/transcript-store.md`.
 
