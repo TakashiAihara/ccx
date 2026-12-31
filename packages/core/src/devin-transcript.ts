@@ -246,7 +246,7 @@ export async function pruneDevin(
 
 /**
  * 記録を手元の元の場所へ戻す。Devin の再開には要らない (sessions.db から再開する)。prune を取り消せるように
- * するためのもの。写しが複数のマシンにあれば別の会話なので、自分のものが無ければ止まる
+ * するためのもの。写しが複数のマシンにあれば別の会話なので、自分のものが無ければ止まる。手元に同じ名前の会話があるときも同じ
  */
 export async function pullDevin(
   c: TranscriptClient,
@@ -257,6 +257,11 @@ export async function pullDevin(
   const own = copies.find((m) => m.machine === c.origin.machine && m.user === c.origin.user);
   if (!own && copies.length > 1) {
     throw new Error(`${sessionId} is a different Devin session on each of ${copies.map((m) => `${m.machine}/${m.user}`).join(", ")}, and none is this machine's`);
+  }
+  // 手元の sessions.db に同じ名前の会話があれば、別のマシンの写しはそれとは別の会話。置くと、次の push がこのマシンの
+  // ものとして保存先に置いてしまう
+  if (!own && copies[0] && sessionRow((opts.paths ?? devinPaths()).db, sessionId)) {
+    throw new Error(`this machine has its own Devin session ${sessionId}, and the store's copy is another one, from ${copies[0].machine}/${copies[0].user}`);
   }
   const meta = own ?? copies[0];
   if (!meta) throw new Error(`Devin session ${sessionId} is not in the store`);

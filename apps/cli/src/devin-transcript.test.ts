@@ -371,9 +371,19 @@ describe("devin: pull", () => {
     await seed(ID, atif([step(1)]));
     await push(ID, B);
     const C = new TranscriptClient(A.store, { machine: "host-c", user: "carol" });
-    expect((await pullDevin(C, ID, { home, paths })).status).toBe("already-here");
+    const fresh = devinPaths({ XDG_DATA_HOME: join(data, "host-c") });
+    expect((await pullDevin(C, ID, { home, paths: fresh })).status).toBe("pulled");
     await push(ID, A);
-    await expect(pullDevin(C, ID, { home, paths })).rejects.toThrow(/different Devin session on each of/);
+    await expect(pullDevin(C, ID, { home, paths: fresh })).rejects.toThrow(/different Devin session on each of/);
+  });
+
+  test("another machine's session is not put in the place of this machine's own one of that name", async () => {
+    // このマシンの会話は sessions.db にだけ残り、JSON は Devin が消した
+    await seed(ID, atif([step(1)]));
+    await push(ID, B);
+    await rm(join(paths.transcripts, `${ID}.json`));
+    await expect(pullDevin(A, ID, { home, paths, force: true })).rejects.toThrow(/has its own Devin session/);
+    expect(await readdir(paths.transcripts)).toEqual([]);
   });
 });
 
@@ -404,7 +414,7 @@ describe("devin: naming and selecting", () => {
     };
     expect(await names([ID.toUpperCase()], {})).toEqual({ claude: [], devin: [ID] });
     await expect(names(["aback"], {})).rejects.toThrow(/no local transcript/);
-    await expect(names(["deadbeef-cafe"], {})).rejects.toThrow(/also the prefix of/);
+    for (const id of ["deadbeef-cafe", "DEADBEEF-CAFE"]) await expect(names([id], {})).rejects.toThrow(/also the prefix of/);
     expect(await names([], { archived: true })).toEqual({ claude: [], devin: [ID] });
     // 自分の home を渡す呼び手 (テスト) は、名指ししない限り本物の Devin の置き場所を見ない
     const before = process.env.XDG_DATA_HOME;

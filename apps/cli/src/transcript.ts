@@ -113,10 +113,12 @@ export async function select(
   if (ids.length) {
     const byId = new Map(all.map((t) => [t.sessionId, t]));
     const picked: LocalTranscript[] = [];
-    for (const id of ids) {
+    for (const given of ids) {
+      // どちらの id も小文字。同じ綴りで両方を見ないと、大文字で渡したときに衝突を見落とす
+      const id = given.toLowerCase();
       const exact = byId.get(id);
       const hits = exact ? [exact] : all.filter((x) => x.sessionId.startsWith(id));
-      const d = devinAll.find((x) => x.sessionId === id.toLowerCase());
+      const d = devinAll.find((x) => x.sessionId === id);
       if (d) {
         // `deadbeef-cafe` は UUID の先頭にも当たる。どちらかを黙って選ばない
         if (hits.length) throw new Error(`${id} is a Devin session and also the prefix of ${hits.map((h) => h.sessionId).join(", ")}: give the full UUID`);
