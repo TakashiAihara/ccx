@@ -8,6 +8,7 @@ import type { Root } from "react-dom/client";
 import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 
 import { openDb, type Db } from "../src/db/open.ts";
+import { markRequests } from "../src/db/schema.ts";
 import { ObjectStore } from "../src/objects.ts";
 import { createApp } from "../src/server.ts";
 import { ingest } from "../src/store.ts";
@@ -24,6 +25,8 @@ let root: Root | undefined;
 let calls: string[];
 /** 次から断る method */
 let refuse: string;
+/** 断り始めるまでに通す数 */
+let spare: number;
 /** 断るときの code。internal は、画面が間を置いて聞き直す */
 let code: string;
 /** 答えが遅れる method */
@@ -76,7 +79,7 @@ function serve(token?: string): void {
       calls.push(method);
       if (method === "RequestMark") await held;
       if (method === late) await Bun.sleep(150);
-      if (method === refuse) return new Response(JSON.stringify({ code, message: "no room" }), { status: 500, headers: { "content-type": "application/json" } });
+      if (method === refuse && spare-- <= 0) return new Response(JSON.stringify({ code, message: "no room" }), { status: 500, headers: { "content-type": "application/json" } });
       const res = await app.fetch(req);
       if (quick && method === "RequestMark") await agentMarks();
       return res;
@@ -87,6 +90,7 @@ function serve(token?: string): void {
 beforeEach(async () => {
   calls = [];
   refuse = "";
+  spare = 0;
   code = "internal";
   late = "";
   quick = false;
@@ -517,6 +521,45 @@ test("putting many back knows of a request put elsewhere since the page last rea
   await click(button("まとめて未整理に戻す"));
   await until("nothing picked", () => pickedNames().length === 0);
   expect(await asked()).toEqual(["1 ARCHIVED true", "1 LATER true"]);
+});
+
+test("putting many back finds a request behind a thousand newer ones", async () => {
+  session(uuid(1), { label: "s1" });
+  mark(uuid(1), false, "s1", {}, "");
+  running();
+  await open("#/done");
+  await rpc("RequestMark", { key: { machine: "m1", user: "dev", sessionId: uuid(1) }, mark: "SESSION_MARK_ARCHIVED" });
+  const [row] = db.select().from(markRequests).all();
+  const later = Array.from({ length: 1000 }, (_, i) => ({ ...row!, id: `n${i}`, sessionId: uuid(1000 + i), requestedAtMs: row!.requestedAtMs + 1 + i }));
+  for (let i = 0; i < later.length; i += 100) db.insert(markRequests).values(later.slice(i, i + 100)).run();
+  await go("#/later");
+  await until("the row", () => rows().length === 1);
+  await click(all());
+  await click(button("まとめて未整理に戻す"));
+  await until("nothing picked", () => pickedNames().length === 0);
+  const { requests } = (await rpc("ListMarkRequests", { sessionId: uuid(1) })) as { requests: { mark: string; off?: boolean }[] };
+  expect(requests.map((r) => `${r.mark.slice(13)} ${r.off === true}`).sort()).toEqual(["ARCHIVED true", "LATER true"]);
+});
+
+test("when only some can be brought back at once, it says how many could not, and why", async () => {
+  for (let i = 1; i <= 5; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 5);
+  await click(all());
+  await click(button("まとめて終わり"));
+  await until("all asked", () => calls.filter((c) => c === "RequestMark").length === 5);
+  for (let i = 0; i < 5; i++) await agentMarks();
+  await until("the strip", () => button("まとめて未整理に戻す") !== undefined);
+  refuse = "RequestMark";
+  spare = 3;
+  await click(button("まとめて未整理に戻す"));
+  await until("the rest is told", () => text().includes("2 件は頼めませんでした: [internal] no room"));
+  await until("the way back for them", () => $$(".recent button").filter((b) => b.textContent === "未整理に戻す").length === 2);
+  expect(text()).toContain("2 件は頼めませんでした: [internal] no room");
+  refuse = "";
+  await click($$(".recent button").find((b) => b.textContent === "未整理に戻す"));
+  await until("asked", () => !text().includes("頼めませんでした"));
 });
 
 test("putting many back also undoes a mark the agent is setting while another waits behind it", async () => {

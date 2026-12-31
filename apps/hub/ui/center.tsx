@@ -104,16 +104,17 @@ export function useMarkMany() {
     mutationFn: async ({ keys, action: { mark, off } }: { keys: SessionKey[]; action: MarkAction }) => {
       const queue = [...keys];
       const failed: { key: SessionKey; why: string }[] = [];
-      // 画面が持っている依頼の一覧は、別のタブや CLI が置いたものをまだ知らないことがあるので、いま読む
-      const others = off
-        ? callUnaryMethod(to, MarkService.method.listMarkRequests, { limit: 1000 }).then((r) => r.requests.filter((m) => !m.finishedAt && !m.off && m.mark !== mark))
-        : undefined;
       const work = async () => {
         for (let key = queue.shift(); key; key = queue.shift()) {
           try {
-            // 印を外す依頼は、別の印を付ける依頼には取って代わらない。未整理に戻すなら、終わっていないそれも外す
-            const set = (await others)?.filter((m) => idOf(m.key) === idOf(key)).map((m) => m.mark);
-            for (const other of new Set(set)) await callUnaryMethod(to, MarkService.method.requestMark, { key, mark: other, off });
+            if (off) {
+              // 印を外す依頼は、別の印を付ける依頼には取って代わらない。未整理に戻すなら、終わっていないそれも外す。
+              // 画面が持っている依頼の一覧は、別のタブや CLI が置いたものをまだ知らないことがあるので、いま読む
+              const { machine, user, sessionId } = key;
+              const { requests } = await callUnaryMethod(to, MarkService.method.listMarkRequests, { machine, user, sessionId });
+              const set = requests.filter((m) => !m.finishedAt && !m.off && m.mark !== mark).map((m) => m.mark);
+              for (const other of new Set(set)) await callUnaryMethod(to, MarkService.method.requestMark, { key, mark: other, off });
+            }
             await callUnaryMethod(to, MarkService.method.requestMark, { key, mark, off });
           } catch (e) {
             // token が断られたなら残りも同じ。失敗として投げれば、token を聞く画面に替わる

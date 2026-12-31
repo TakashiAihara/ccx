@@ -6,7 +6,7 @@ import { isTransient, isUnauthorized, RequestsProvider, token, transport, useMar
 import { Detail } from "./detail.tsx";
 import { idOf } from "./format.ts";
 import { List, TABS, useCount, type Tab } from "./list.tsx";
-import { recentOf, type Recent } from "./requests.ts";
+import { recentOf, type MarkAction, type Recent } from "./requests.ts";
 import { listHref, readRoute, sessionHref, type Route } from "./route.ts";
 
 const SEARCH_WAIT_MS = 250;
@@ -185,13 +185,21 @@ function Search({ tab, query, shown }: { tab: Tab; query: string; shown: boolean
 function RecentStrip() {
   const { latest, error } = useRequests();
   const recent = recentOf(latest, Date.now());
+  const many = useMarkMany();
+  // 一部だけ頼めたときは行の組み方が変わるので、頼めなかったことは行ではなくここで言う。まだ戻せるものだけ
+  const failed = (many.data ?? []).filter((f) => recent.some((r) => r.undo && r.keys.some((k) => idOf(k) === idOf(f.key))));
   return (
     <>
       {error && <p className="bad">{error}</p>}
+      {failed.length > 0 && (
+        <p className="bad" role="status">
+          {failed.length} 件は頼めませんでした: {failed[0]!.why}
+        </p>
+      )}
       {recent.length > 0 && (
         <ul className="recent" aria-label="さっきの操作">
           {recent.map((r) => (
-            <RecentRow key={r.id} r={r} />
+            <RecentRow key={r.id} r={r} busy={many.isPending} undo={(action) => many.mutate({ keys: r.keys, action })} />
           ))}
         </ul>
       )}
@@ -199,20 +207,18 @@ function RecentStrip() {
   );
 }
 
-function RecentRow({ r }: { r: Recent }) {
-  const m = useMarkMany();
+function RecentRow({ r, busy, undo }: { r: Recent; busy: boolean; undo: (a: MarkAction) => void }) {
   const names = useNames();
   const [key] = r.keys;
-  const { undo } = r;
-  const failed = m.data?.[0];
+  const action = r.undo;
   return (
     <li>
       {r.keys.length > 1 ? <b>{r.keys.length} 件</b> : <a href={sessionHref(key)}>{names.get(idOf(key)) ?? `${key!.machine} の ${key!.sessionId.slice(0, 8)}`}</a>}
-      <span>{failed ? failed.why : r.note}</span>
-      {undo && (
-        <button type="button" disabled={m.isPending} onClick={() => m.mutate({ keys: r.keys, action: undo })}>
+      <span>{r.note}</span>
+      {action && (
+        <button type="button" disabled={busy} onClick={() => undo(action)}>
           {r.keys.length > 1 ? "まとめて" : ""}
-          {undo.label}
+          {action.label}
         </button>
       )}
     </li>
