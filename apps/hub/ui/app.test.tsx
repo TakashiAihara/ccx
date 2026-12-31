@@ -24,6 +24,8 @@ let root: Root | undefined;
 let calls: string[];
 /** 次から断る method */
 let refuse: string;
+/** 断るときの code。internal は、画面が間を置いて聞き直す */
+let code: string;
 /** 答えが遅れる method */
 let late: string;
 /** 印の依頼に答える前に、agent がもう片付けている */
@@ -74,7 +76,7 @@ function serve(token?: string): void {
       calls.push(method);
       if (method === "RequestMark") await held;
       if (method === late) await Bun.sleep(150);
-      if (method === refuse) return new Response('{"code":"internal","message":"no room"}', { status: 500, headers: { "content-type": "application/json" } });
+      if (method === refuse) return new Response(JSON.stringify({ code, message: "no room" }), { status: 500, headers: { "content-type": "application/json" } });
       const res = await app.fetch(req);
       if (quick && method === "RequestMark") await agentMarks();
       return res;
@@ -85,6 +87,7 @@ function serve(token?: string): void {
 beforeEach(async () => {
   calls = [];
   refuse = "";
+  code = "internal";
   late = "";
   quick = false;
   held = undefined;
@@ -599,7 +602,17 @@ test("a session longer than one answer says how much came before, and reads it w
   session(uuid(1), { turns: 103 });
   await open(`#/session/m1/dev/${uuid(1)}`);
   await until("the note", () => text().includes("この前に 3 往復あります"));
+  // a reading that fails leaves what is there, and can be asked for again
+  refuse = "GetSession";
+  code = "failed_precondition";
   await click(button("前の往復も読む"));
+  await until("the reason", () => text().includes("no room"));
+  expect(text()).toContain("この前に 3 往復あります");
+  refuse = "";
+  late = "GetSession";
+  await click(button("前の往復も読む"));
+  await until("it reads", () => button("前の往復も読む")?.disabled === true);
+  expect(text()).not.toContain("この画面で読めるのは");
   await until("from the start", () => text().includes("途中の 98 往復を開く"));
   expect(text()).toContain(`q1 of ${uuid(1)}`);
 });
