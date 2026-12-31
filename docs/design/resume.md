@@ -150,43 +150,53 @@ configuration. Hand the token only to those who may open sessions elsewhere.
 The center, the agents and the CLI of one release go together: no release before this one had
 the resume concern, and the claim token and the request phases are new in the same change.
 
-The center serves a page at `/ui` over the same list: label, what was first asked, the last answer,
-the number of turns, task, cwd, machine, user and age per stopped session, a search, and an
-Open button per row. The asked and answer texts are the first 300 characters of the hook payloads
-(`UserPromptSubmit`'s `prompt`, `Stop`'s `last_assistant_message`), copied as they came: nothing is
-summarized or judged. Heartbeat turns are left out of the texts, the turn count and "last talked"; a
-heartbeat's answer is told by being only `.`. The center keeps them in `session_digest`, a copy it can
-rebuild from the events, keyed by agent kind as well as machine, user and session id. Devin sessions
-reach the center too (it is inferred that Devin runs the hooks in Claude Code's settings). The running
-list counts only Claude Code processes and `ccx session resume` opens only Claude Code, so a Devin row
-says ccx cannot tell whether it is running, and has Open turned off.
+The center serves a page at `/ui` over every session. Its purpose is finding the ones that were closed
+"for later" and forgotten, so it splits them by what is left to do (`ListSessions.view`), and each is in
+exactly one tab:
 
-Done on a row marks the session as archived on its machine (`session-state.md`, "Marking a session on
-another machine"), and the row leaves the list once that machine has done so and told the center. It works
-on a machine that stopped reporting and on a Devin session too: the request waits on the center. A mark that
-went through, or still waits, is in "Recent requests" with an Undo button.
+- **unsorted**: not running, and nobody said it is over. A session whose machine stopped reporting is here
+  too, since a machine that went quiet is one way a session gets forgotten.
+- **running**: in a fresh running list.
+- **done**: marked archived, and not running.
 
-The list comes a page of 100 at a time, newest first, and "Show more" adds one; the page says how many
-of the total it shows. The search is the center's (`ListSessions.query`), over every session and not
-only the rows on the page: a session matches when it holds every word, in its label, task, asked, last
-answer, cwd, machine, user or id. `page_token` is the place of the last row, so a session that moves to
-the top while someone pages is not given twice further down. The declared state is kept in
-`session_state`, one row per session holding the newest one, so that the filter, the search and the
-limit all run in SQL (#270).
+A row says what the session was: its label (or what was first asked, when it has none), what was asked, the
+last answer, how many turns, where, and how long ago it was last talked in. The texts are the first 300
+characters of the hook payloads (`UserPromptSubmit`'s `prompt`, `Stop`'s `last_assistant_message`), copied as
+they came: nothing is summarized or judged. Heartbeat turns are left out of the texts, the turn count and
+"last talked"; a heartbeat's answer is told by being only `.`. The center keeps them in `session_digest`, a
+copy it can rebuild from the events, keyed by agent kind as well as machine, user and session id.
 
-A row's phase comes from the newest request for its session. Above the list, "Recent requests" shows the last 50 requests
-to open a session or to mark one (`ListResumeRequests`, `ListMarkRequests`), so a session that opened and left the list keeps its result there. The page
-rereads the requests every 2 s while one is unfinished (a mark only in its first minute, since it can wait
-for days) and every 30 s otherwise, and only while the
-tab is visible; it rereads at once when the tab becomes visible again. It does not give up on a
-request: the center ends each one, untaken within ten minutes or within the run's own limit once
-taken. A failed reread shows its error, and the next one still runs. Each read runs one at a time,
-and an answer that arrives after the token or the page has changed is dropped. `GET /ui` needs no
-token, like `/healthz`. The page first reads the list without one, so a center with no token works
-as it is; on a 401 it asks for the token, keeps it in the browser's localStorage and sends it as
-Bearer. The CSP allows the one script on the page, by its hash, and nothing inline beyond it. It
-lets the page talk only to the center that served it (`connect-src 'self'`) and stops other
-origins' scripts, styles and images from loading into it. It does not stop navigation or
-`window.open`. A session whose machine has no fresh running list is neither running nor stopped. It is
-on the page (`include_unknown`), with Open off and the reason, since a machine that went quiet is one way
-a session gets forgotten. `ccx session ls --stopped` still leaves it out.
+A session's own screen reads `FleetService/GetSession`: every turn as what was asked and the last answer
+before the next ask, how it stopped, and where. A long one shows the first turn and the last four, with the
+rest folded. How it stopped is what came after its last turn: `SessionEnd`'s reason, or that the ccx-agent
+reclaimed it (`reap.md`). When neither reached the center the screen says so rather than guess.
+
+Open asks the machine's ccx-agent to resume it, as above. It is off, with the reason on the row, for a session
+whose machine has not reported and for a Devin session: the running list counts only Claude Code processes and
+`ccx session resume` opens only Claude Code. (That Devin sessions reach the center at all is inferred to be
+Devin running the hooks in Claude Code's settings.) Done marks the session as archived on its machine
+(`session-state.md`, "Marking a session on another machine"), and the row leaves the tab once that machine has
+done so and told the center. It works for a machine that is away and for Devin too: the request waits on the
+center, and can be taken back while it does. What was done in the last ten minutes stays above the list with a
+way back; after that the done tab has one on each row.
+
+The list comes a page of 50 at a time, newest first. The search is the center's (`ListSessions.query`), over
+every session and not only the rows on the page: a session matches when it holds every word, in its label,
+task, asked, last answer, cwd, machine, user or id. The tabs count what matches, so a search says which tab to
+look in. `page_token` is the place of the last row, so a session that moves to the top while someone pages is
+not given twice further down. The declared state is kept in `session_state`, one row per session holding the
+newest one, so that the view, the search and the limit all run in SQL (#270).
+
+The page rereads its requests every 2 s while one is unfinished (a mark only in its first minute, since it can
+wait for days) and everything every 30 s, and only while the tab is visible. It does not give up on a request:
+the center ends each one, untaken within ten minutes or within the run's own limit once taken.
+
+The page is React with TanStack Query and generated query hooks (#46), in `apps/hub/ui`. The center bundles it
+in memory the first time someone asks for `/ui`, so there is no build step, and sends script and style inside
+the one HTML page: `GET /ui` stays the only path besides `/healthz` that needs no token. The screen's place
+(tab, search, session) is in the URL's fragment, which never reaches the center. The page first reads without a
+token, so a center with none works as it is; on a 401 it asks for one, keeps it in the browser's localStorage
+and sends it as Bearer. The CSP allows the one script on the page, by its hash, and nothing inline beyond it. It
+lets the page talk only to the center that served it (`connect-src 'self'`) and stops other origins' scripts,
+styles and images from loading into it. It does not stop navigation or `window.open`.
+`ccx session ls --stopped` still leaves out a session whose machine has no fresh running list.
