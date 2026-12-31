@@ -92,6 +92,9 @@ message Session {
 
   // 何を頼まれ、最後に何と答えたか。会話の event が 1 件も届いていなければ未設定。
   SessionDigest digest = 11;
+
+  // いまどれに入るか。
+  SessionView view = 12;
 }
 
 // session の会話の抜き書き。hook の payload (UserPromptSubmit の prompt、Stop の
@@ -127,6 +130,11 @@ message SessionState {
   map<string, string> metadata = 4;
   // 役割 (worker / pm 等の自由文字列)。ccx は値に意味を持たない (docs/design/session-state.md の Role)
   string role = 5;
+  // 「あとで」と言われた時刻 (そのマシンの時計)。未設定なら言われていない。言われた後に続きを頼まれていれば、もう
+  // 効いていない (Session.view)。
+  google.protobuf.Timestamp later_at = 6;
+  // 次にやることの 1 行。空のこともある。
+  string later_note = 7;
 }
 
 // 1 件の event。origin と seq は ccx-agent が付けた値、それ以外の派生値は center が
@@ -197,12 +205,14 @@ message ListSessionsRequest {
 enum SessionView {
   // 分けない。
   SESSION_VIEW_UNSPECIFIED = 0;
-  // 動いておらず (動いているか分からないものを含む)、終わりとも言われていない。
+  // 動いておらず (動いているか分からないものを含む)、終わりとも、あとでとも言われていない。
   SESSION_VIEW_UNSORTED = 1;
   // 動いている。
   SESSION_VIEW_RUNNING = 2;
   // archived の印があり、動いていない。
   SESSION_VIEW_DONE = 3;
+  // later の印があり、その後に続きを頼まれておらず、動いていない。
+  SESSION_VIEW_LATER = 4;
 }
 
 message ListSessionsResponse {

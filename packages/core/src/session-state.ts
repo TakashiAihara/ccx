@@ -3,7 +3,7 @@
  * 「Session state is ccx's to hold」)。
  *
  * 2 種類ある。観測 (running / ended / remote) は事実から導き、手では書かない。
- * 宣言 (archived / pinned / label / task / role / heartbeat / metadata) は人か session が書く。archived は
+ * 宣言 (archived / later / pinned / label / task / role / heartbeat / metadata) は人か session が書く。archived は
  * Desktop App と同じ語で「一覧から畳む」宣言。「保存先にだけあり手元に無い」観測は remote
  * と呼び、語を分ける。top level は ccx が定義する鍵 (作用する / 形と列を決める)。metadata は利用者の語彙
  * (done / delete-on-end 等) を ccx が意味を持たずに運ぶ入れ物 (#165、#135 の「利用者側の marker は
@@ -48,9 +48,19 @@ export const claudeHome = (env: NodeJS.ProcessEnv = process.env) =>
 export const FLAGS = ["archived", "pinned"] as const;
 export type Flag = (typeof FLAGS)[number];
 
-/** 宣言された状態。無いものは false / 空文字 */
+/** 「あとで」。at は言った時刻 (ISO 8601、UTC)、note は次にやることの 1 行 (空のこともある) */
+export type Later = { at: string; note: string };
+
+/** `ccx session mark` で付け外しするもの */
+export const MARKS = ["archived", "later", "pinned"] as const;
+export type Mark = (typeof MARKS)[number];
+export const isMark = (s: string): s is Mark => (MARKS as readonly string[]).includes(s);
+
+/** 宣言された状態。無いものは false / 空文字 / null */
 export type DeclaredState = {
   archived: boolean;
+  /** 閉じたが、続きがある。言った後に続きを頼まれたら効かなくなるが、それを見るのは読み手 (center)。ここには言ったことだけが残る */
+  later: Later | null;
   /** ccx-agent が idle の回収 (docs/design/reap.md) から外す印 */
   pinned: boolean;
   label: string;
@@ -114,6 +124,19 @@ function cleanLabelHistory(raw: unknown): LabelChange[] {
 // apps/hub/src/store.ts の ROLE と apps/agent/internal/api/api.go の role が同じ規則を写している。変えるなら 3 つとも
 export const ROLE = /^[^\p{Cc}\u2028\u2029]*$/u;
 export const ROLE_RULE = "one line: no newline, tab or other control character";
+/** later の note も 1 行に限る (role と同じ規則)。一覧の 1 行に出すもので、メモ帳ではない */
+export const LATER_NOTE_MAX = 500;
+const isNote = (v: unknown): v is string => typeof v === "string" && ROLE.test(v) && v.length <= LATER_NOTE_MAX;
+const asLater = (at: unknown, note: unknown): Later | null =>
+  typeof at === "string" && !Number.isNaN(Date.parse(at)) ? { at, note: isNote(note) ? note.trim() : "" } : null;
+
+/** 印を 1 つ付け外しする差分。終わったものに続きは無いので、archived と later は一方を付けるともう一方が外れる */
+export function markPatch(mark: Mark, on: boolean, note = "", now = new Date()): DeclaredPatch {
+  if (mark === "pinned") return { pinned: on };
+  if (mark === "archived") return on ? { archived: true, later: null } : { archived: false };
+  return on ? { later: { at: now.toISOString(), note }, archived: false } : { later: null };
+}
+
 const asRole = (v: unknown): string => (typeof v === "string" && ROLE.test(v) ? v : "");
 
 export const HEARTBEATS = ["on", "off"] as const;
@@ -123,6 +146,8 @@ const asHeartbeat = (v: unknown): Heartbeat => (HEARTBEATS as readonly unknown[]
 export type Lifecycle = "running" | "ended" | "remote" | "unknown";
 
 const FLAG_FILE: Record<Flag, string> = { archived: "archived", pinned: "pinned" };
+/** 1 行目が時刻、2 行目が note。shell からは `[ -e later ]` で見える */
+const LATER_FILE = "later";
 const TEXT_FILE = { label: "label", task: "task", role: "role", heartbeat: "heartbeat" } as const;
 
 /**
@@ -132,7 +157,7 @@ const TEXT_FILE = { label: "label", task: "task", role: "role", heartbeat: "hear
  */
 const DECLARED_FILE = ".ccx-declared";
 
-export const EMPTY_DECLARED: DeclaredState = { archived: false, pinned: false, label: "", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: [] };
+export const EMPTY_DECLARED: DeclaredState = { archived: false, later: null, pinned: false, label: "", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: [] };
 
 export const sessionDir = (sessionId: string, home = claudeHome()) => join(home, "sessions", sessionId);
 
@@ -162,7 +187,7 @@ export async function readMetaValue(sessionId: string, key: string, home = claud
 export const isFlag = (s: string): s is Flag => (FLAGS as readonly string[]).includes(s);
 
 export const isEmptyDeclared = (s: DeclaredState) =>
-  flagsOf(s).length === 0 && !s.label && !s.task && !s.role && !s.heartbeat && Object.keys(s.metadata).length === 0 && s.labelHistory.length === 0;
+  flagsOf(s).length === 0 && !s.later && !s.label && !s.task && !s.role && !s.heartbeat && Object.keys(s.metadata).length === 0 && s.labelHistory.length === 0;
 
 /** 立っている flag の名前。`ls` の列と JSON の両方で使う */
 export const flagsOf = (s: DeclaredState): Flag[] => FLAGS.filter((f) => s[f]);
@@ -172,6 +197,7 @@ export function normalizeDeclared(raw: unknown): DeclaredState {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {
     archived: r.archived === true,
+    later: r.later && typeof r.later === "object" ? asLater((r.later as Partial<Later>).at, (r.later as Partial<Later>).note) : null,
     pinned: r.pinned === true,
     label: typeof r.label === "string" ? r.label : "",
     task: typeof r.task === "string" ? r.task : "",
@@ -189,6 +215,8 @@ const sameMetadata = (a: Metadata, b: Metadata) => {
 
 export const sameDeclared = (a: DeclaredState, b: DeclaredState) =>
   FLAGS.every((f) => a[f] === b[f]) &&
+  a.later?.at === b.later?.at &&
+  a.later?.note === b.later?.note &&
   a.label === b.label &&
   a.task === b.task &&
   a.role === b.role &&
@@ -267,8 +295,9 @@ export async function readDeclared(sessionId: string, home = claudeHome()): Prom
       return "";
     }
   };
-  const [archived, pinned, label, task, roleText, heartbeat, metadata, labelHistory] = await Promise.all([
+  const [archived, laterText, pinned, label, task, roleText, heartbeat, metadata, labelHistory] = await Promise.all([
     flag("archived"),
+    text(LATER_FILE),
     flag("pinned"),
     text(TEXT_FILE.label),
     text(TEXT_FILE.task),
@@ -277,7 +306,8 @@ export async function readDeclared(sessionId: string, home = claudeHome()): Prom
     readMetadata(dir),
     readLabelHistory(dir),
   ]);
-  return { archived, pinned, label, task, role: asRole(roleText), heartbeat: asHeartbeat(heartbeat), metadata, labelHistory };
+  const [at, ...note] = laterText.split("\n");
+  return { archived, later: asLater(at, note.join("\n")), pinned, label, task, role: asRole(roleText), heartbeat: asHeartbeat(heartbeat), metadata, labelHistory };
 }
 
 /**
@@ -296,6 +326,8 @@ export async function writeDeclared(sessionId: string, patch: DeclaredPatch, hom
   if (patch.role !== undefined) patch = { ...patch, role: patch.role.trim() };
   // trim の後に判定する: 読み手は trim した値を見るので、末尾の改行だけの "worker\n" は "worker" として通す
   if (patch.role !== undefined && !ROLE.test(patch.role)) throw new Error(`invalid role ${JSON.stringify(patch.role)}: ${ROLE_RULE}`);
+
+  if (patch.later && !isNote(patch.later.note)) throw new Error(`invalid note ${JSON.stringify(patch.later.note)}: ${ROLE_RULE}, at most ${LATER_NOTE_MAX} characters`);
 
   const dir = sessionDir(sessionId, home);
   await mkdir(dir, { recursive: true });
@@ -323,6 +355,11 @@ export async function writeDeclared(sessionId: string, patch: DeclaredPatch, hom
     if (patch[f] === undefined) continue;
     const p = join(dir, FLAG_FILE[f]);
     if (patch[f]) await Bun.write(p, "");
+    else await rm(p, { force: true });
+  }
+  if (patch.later !== undefined) {
+    const p = join(dir, LATER_FILE);
+    if (patch.later) await writeAtomic(p, `${patch.later.at}\n${patch.later.note.trim()}\n`);
     else await rm(p, { force: true });
   }
   for (const k of ["label", "task", "role", "heartbeat"] as const) {

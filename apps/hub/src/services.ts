@@ -50,12 +50,24 @@ const VIEW = {
   [SessionView.UNSORTED]: "unsorted",
   [SessionView.RUNNING]: "running",
   [SessionView.DONE]: "done",
+  [SessionView.LATER]: "later",
 } as const satisfies Record<SessionView, ListSessionsFilter["view"]>;
 
 function toView(v: SessionView): ListSessionsFilter["view"] {
   // 知らない値を「絞らない」と読むと、新しい画面が古い center に聞いたとき、どのタブにも全部が並ぶ
   if (!(v in VIEW)) throw new ConnectError(`view is not one this center knows: ${v}`, Code.InvalidArgument);
   return VIEW[v];
+}
+
+const VIEW_VALUE: Record<SessionRow["view"], SessionView> = {
+  unsorted: SessionView.UNSORTED,
+  running: SessionView.RUNNING,
+  done: SessionView.DONE,
+  later: SessionView.LATER,
+};
+
+function toState({ later, ...state }: NonNullable<SessionRow["state"]>): Session["state"] {
+  return { $typeName: "ccx.v1.SessionState", ...state, laterAt: at(later?.atMs ?? null), laterNote: later?.note ?? "" };
 }
 
 function toSession(s: SessionRow): Session {
@@ -69,7 +81,8 @@ function toSession(s: SessionRow): Session {
     transcriptPath: s.transcriptPath,
     eventCount: BigInt(s.eventCount),
     lastHook: s.lastHook,
-    state: s.state ? { $typeName: "ccx.v1.SessionState", ...s.state } : undefined,
+    state: s.state ? toState(s.state) : undefined,
+    view: VIEW_VALUE[s.view],
     liveness: toLiveness(s.liveness),
     digest: s.digest
       ? {

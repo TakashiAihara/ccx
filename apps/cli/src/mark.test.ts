@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { openDb } from "@ccx/hub/src/db/open.ts";
 import { ObjectStore } from "@ccx/hub/src/objects.ts";
 import { createApp } from "@ccx/hub/src/server.ts";
-import { MarkOutcome, MarkService } from "@ccx/proto/ccx/v1/mark_pb.ts";
+import { MarkOutcome, MarkService, SessionMark } from "@ccx/proto/ccx/v1/mark_pb.ts";
 
 import { centerTransport } from "./fleet.ts";
 import { markRemote, tellMark } from "./mark-remote.ts";
@@ -89,7 +89,7 @@ test("相手が付けなかったら、その理由と exit 1。他の id は続
 });
 
 test("マシンが取りに来なければ、待っている依頼をそのまま返す (依頼は center に残る)", async () => {
-  const r = await markRemote({ center: agent, key: { machine: "away", user: "dev", sessionId: A }, off: false, waitMs: 30, pollMs: 5 });
+  const r = await markRemote({ center: agent, key: { machine: "away", user: "dev", sessionId: A }, mark: SessionMark.ARCHIVED, off: false, note: "", waitMs: 30, pollMs: 5 });
   expect(r.finishedAt).toBeUndefined();
   expect(tellMark(r)).toEqual({ line: `archived on  ${A} on away: waiting on the center until that machine's ccx-agent takes it`, failed: false });
   const taken = (await agent.claimMark({ machine: "away", user: "dev" })).request!;
@@ -97,7 +97,7 @@ test("マシンが取りに来なければ、待っている依頼をそのま�
   expect(tellMark(taken).line).toContain("has taken it");
 });
 
-test("別のマシンには、完全な id と archived だけを頼める", async () => {
+test("別のマシンには、完全な id で、archived と later だけを頼める", async () => {
   for (const [args, why] of [
     [["archived", "0f9a"], "not a full session id"],
     [["archived"], "give the full session id"],
@@ -131,4 +131,22 @@ test("--if-unused-since は、その後に使われた session と動いてい�
   expect((await mark(["archived", B, "--if-unused-since", "2026-12-02T00:00:00Z"])).code).toBe(0);
   expect([archived(A), archived(B)]).toEqual([true, true]);
   expect((await mark(["archived", B, "--if-unused-since", "soon"])).code).toBe(1);
+});
+
+test("later は時刻と 1 行を添えて残り、別のマシンにも頼める。--note は later を付けるときだけ", async () => {
+  const later = join(home, "sessions", A, "later");
+  const here = await mark(["later", A, "--note", "PR を merge する"]);
+  expect(here).toMatchObject({ code: 0, stdout: `later on  ${A}\n` });
+  expect(await Bun.file(later).text()).toMatch(/^\d{4}-.*Z\nPR を merge する\n$/);
+  expect((await mark(["archived", A])).code).toBe(0);
+  expect([existsSync(later), archived(A)]).toEqual([false, true]);
+
+  const [r, got] = await Promise.all([mark(["later", B, "--note", "next", "-m", "m2", "-u", "dev"]), answer(MarkOutcome.DONE)]);
+  expect(got).toMatchObject({ mark: SessionMark.LATER, note: "next", off: false });
+  expect(r.stdout).toBe(`later on  ${B} on m2\n`);
+
+  for (const args of [["archived", A, "--note", "x"], ["later", A, "--off", "--note", "x"]]) {
+    const bad = await mark(args);
+    expect([bad.code, bad.stderr.includes("--note goes with setting later")]).toEqual([1, true]);
+  }
 });

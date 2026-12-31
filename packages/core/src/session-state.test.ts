@@ -16,10 +16,12 @@ import {
   couldBeUuidPrefix,
   isSessionId,
   markedSessionIds,
+  markPatch,
   normalizeDeclared,
   readDeclared,
   resolveSessionId,
   sameDeclared,
+  sessionDir,
   writeDeclared,
 } from "./session-state.ts";
 
@@ -66,17 +68,17 @@ describe("session-state: local files under ~/.claude/sessions/<id>/", () => {
     await Bun.write(join(dir, "delete"), "");
     const s = await readDeclared(SID, home);
     // ccx を通さず書かれた label (claude-config#966 より前の hook) は履歴に残らない (ccx が見ていない)
-    expect(s).toEqual({ archived: true, pinned: true, label: "scope｜step", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: [] });
+    expect(s).toEqual({ archived: true, later: null, pinned: true, label: "scope｜step", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: [] });
     expect(flagsOf(s)).toEqual(["archived", "pinned"]);
   });
 
   test("writeDeclared touches only the keys given, clears on false / empty string, and reads back", async () => {
-    expect(await writeDeclared(SID, { archived: true, pinned: false, label: "x" }, home)).toEqual({ archived: true, pinned: false, label: "x", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: h("x") });
+    expect(await writeDeclared(SID, { archived: true, pinned: false, label: "x" }, home)).toEqual({ archived: true, later: null, pinned: false, label: "x", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: h("x") });
     expect(await Bun.file(join(home, "sessions", SID, "archived")).exists()).toBe(true);
     expect(await Bun.file(join(home, "sessions", SID, "label")).text()).toBe("x\n");
 
     // task を書いても archived / label は残る
-    expect(await writeDeclared(SID, { task: "kaneo ccx#1" }, home)).toEqual({ archived: true, pinned: false, label: "x", task: "kaneo ccx#1", role: "", heartbeat: "", metadata: {}, labelHistory: h("x") });
+    expect(await writeDeclared(SID, { task: "kaneo ccx#1" }, home)).toEqual({ archived: true, later: null, pinned: false, label: "x", task: "kaneo ccx#1", role: "", heartbeat: "", metadata: {}, labelHistory: h("x") });
     expect(await writeDeclared(SID, { archived: false, pinned: false, label: "" }, home)).toEqual({ ...EMPTY_DECLARED, task: "kaneo ccx#1", labelHistory: h("x", "") });
     expect(await Bun.file(join(home, "sessions", SID, "archived")).exists()).toBe(false);
     expect(await Bun.file(join(home, "sessions", SID, "label")).exists()).toBe(false);
@@ -415,5 +417,44 @@ describe("session-state: local files under ~/.claude/sessions/<id>/", () => {
     expect(couldBeUuidPrefix("deadbeef-cafg")).toBe(false);
     expect(couldBeUuidPrefix("")).toBe(false);
     expect(couldBeUuidPrefix(hex)).toBe(false);
+  });
+});
+
+describe("later", () => {
+  const at = new Date("2026-12-31T01:02:03.004Z");
+  const file = () => join(sessionDir(SID, home), "later");
+
+  test("it keeps when it was said and one line, and goes with archived only one at a time", async () => {
+    await writeDeclared(SID, markPatch("archived", true), home);
+    expect(await writeDeclared(SID, markPatch("later", true, " merge it ", at), home)).toMatchObject({ archived: false, later: { at: at.toISOString(), note: "merge it" } });
+    expect(await Bun.file(file()).text()).toBe(`${at.toISOString()}\nmerge it\n`);
+    // other marks leave it alone
+    expect((await writeDeclared(SID, markPatch("pinned", true), home)).later?.note).toBe("merge it");
+    expect(await writeDeclared(SID, markPatch("archived", true), home)).toMatchObject({ archived: true, later: null });
+    expect(await Bun.file(file()).exists()).toBe(false);
+    expect((await writeDeclared(SID, markPatch("later", true, "", at), home)).later).toEqual({ at: at.toISOString(), note: "" });
+    expect((await writeDeclared(SID, markPatch("later", false), home)).later).toBeNull();
+  });
+
+  test("a note that is not one short line is refused before anything is written", async () => {
+    for (const note of ["a\nb", "a\tb", "x".repeat(501)]) await expect(writeDeclared(SID, markPatch("later", true, note), home)).rejects.toThrow("invalid note");
+    expect(await holdsDeclared(SID, home)).toBe(false);
+  });
+
+  test("a file without a time is no mark, and a note of more lines is dropped", async () => {
+    await mkdir(sessionDir(SID, home), { recursive: true });
+    for (const [text, later] of [["", null], ["soon\n", null], [`${at.toISOString()}`, { at: at.toISOString(), note: "" }], [`${at.toISOString()}\na\nb\n`, { at: at.toISOString(), note: "" }]] as const) {
+      await Bun.write(file(), text);
+      expect((await readDeclared(SID, home)).later).toEqual(later);
+    }
+  });
+
+  test("it is part of the state that travels with the transcript", () => {
+    const s = normalizeDeclared({ later: { at: at.toISOString(), note: "n" } });
+    expect(s.later).toEqual({ at: at.toISOString(), note: "n" });
+    expect([isEmptyDeclared(s), sameDeclared(s, EMPTY_DECLARED), sameDeclared(s, normalizeDeclared(JSON.parse(JSON.stringify(s))))]).toEqual([false, false, true]);
+    // said again with the same line is still news to the store
+    expect(sameDeclared(s, { ...s, later: { ...s.later!, at: new Date(0).toISOString() } })).toBe(false);
+    for (const later of [true, "x", { note: "n" }, { at: 1 }, { at: "soon" }]) expect(normalizeDeclared({ later }).later).toBeNull();
   });
 });

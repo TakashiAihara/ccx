@@ -93,14 +93,15 @@ export function digest(tx: Pick<Db, "run">, e: HookEvent): void {
   if (talk.kind === "prompt") {
     const earlier = sql`(first_prompt_ms IS NULL OR (excluded.first_prompt_ms, excluded.first_prompt_seq) < (first_prompt_ms, first_prompt_seq))`;
     tx.run(sql`
-      INSERT INTO session_digest (machine, os_user, agent, session_id, turns, first_prompt, first_prompt_ms, first_prompt_seq, last_reply, last_talked_ms)
-      VALUES (${key}, 1, ${text}, ${e.receivedAtMs}, ${e.seq}, '', ${e.receivedAtMs})
+      INSERT INTO session_digest (machine, os_user, agent, session_id, turns, first_prompt, first_prompt_ms, first_prompt_seq, last_reply, last_talked_ms, last_prompt_ms)
+      VALUES (${key}, 1, ${text}, ${e.receivedAtMs}, ${e.seq}, '', ${e.receivedAtMs}, ${e.receivedAtMs})
       ON CONFLICT (machine, os_user, agent, session_id) DO UPDATE SET
         turns = turns + 1,
         first_prompt = CASE WHEN ${earlier} THEN excluded.first_prompt ELSE first_prompt END,
         first_prompt_ms = CASE WHEN ${earlier} THEN excluded.first_prompt_ms ELSE first_prompt_ms END,
         first_prompt_seq = CASE WHEN ${earlier} THEN excluded.first_prompt_seq ELSE first_prompt_seq END,
-        last_talked_ms = max(last_talked_ms, excluded.last_talked_ms)
+        last_talked_ms = max(last_talked_ms, excluded.last_talked_ms),
+        last_prompt_ms = max(coalesce(last_prompt_ms, 0), excluded.last_prompt_ms)
     `);
     return;
   }

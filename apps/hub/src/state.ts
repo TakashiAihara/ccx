@@ -12,6 +12,8 @@ export type SessionState = {
   role: string;
   /** 利用者の key/value。center は意味を持たずに運ぶ (#165)。core の META_KEY に合わない key と string でない値は落とす */
   metadata: Record<string, string>;
+  /** 「あとで」。言われていなければ null */
+  later: { atMs: number; note: string } | null;
 };
 
 /**
@@ -21,6 +23,14 @@ export type SessionState = {
 const META_KEY = /^[a-z0-9_][a-z0-9_.-]{0,127}$/;
 /** packages/core/src/session-state.ts の ROLE と同じ。合わない role は「無い」として持つ */
 const ROLE = /^[^\p{Cc}\u2028\u2029]*$/u;
+/** 同じく LATER_NOTE_MAX と、later の note の規則 */
+export const isNote = (v: unknown): v is string => typeof v === "string" && ROLE.test(v) && v.length <= 500;
+
+function parseLater(v: unknown): SessionState["later"] {
+  const { at, note } = (v && typeof v === "object" ? v : {}) as { at?: unknown; note?: unknown };
+  const atMs = typeof at === "string" ? Date.parse(at) : Number.NaN;
+  return Number.isNaN(atMs) ? null : { atMs, note: isNote(note) ? note : "" };
+}
 
 /** 読めない payload は null。rev が無いか有限の数でなければ 0 (1e400 は Infinity と読め、保存すると以後の印が全部負ける) */
 function parseState(payload: Uint8Array): { state: SessionState; rev: number } | null {
@@ -39,6 +49,7 @@ function parseState(payload: Uint8Array): { state: SessionState; rev: number } |
           s.metadata && typeof s.metadata === "object" && !Array.isArray(s.metadata)
             ? Object.fromEntries(Object.entries(s.metadata).filter(([k, v]) => META_KEY.test(k) && typeof v === "string") as [string, string][])
             : {},
+        later: parseLater(s.later),
       },
     };
   } catch {
@@ -59,10 +70,11 @@ export function putState(tx: Pick<Db, "run">, e: { machine: string; user: string
   const p = parseState(e.payload);
   if (!p) return;
   tx.run(sql`
-    INSERT INTO session_state (machine, os_user, session_id, rev, archived, label, task, role, metadata)
-    VALUES (${e.machine}, ${e.user}, ${e.sessionId}, ${p.rev}, ${p.state.archived ? 1 : 0}, ${p.state.label}, ${p.state.task}, ${p.state.role}, ${JSON.stringify(p.state.metadata)})
+    INSERT INTO session_state (machine, os_user, session_id, rev, archived, label, task, role, metadata, later_at_ms, later_note)
+    VALUES (${e.machine}, ${e.user}, ${e.sessionId}, ${p.rev}, ${p.state.archived ? 1 : 0}, ${p.state.label}, ${p.state.task}, ${p.state.role}, ${JSON.stringify(p.state.metadata)}, ${p.state.later?.atMs ?? null}, ${p.state.later?.note ?? ""})
     ON CONFLICT (machine, os_user, session_id) DO UPDATE SET
-      rev = excluded.rev, archived = excluded.archived, label = excluded.label, task = excluded.task, role = excluded.role, metadata = excluded.metadata
+      rev = excluded.rev, archived = excluded.archived, label = excluded.label, task = excluded.task, role = excluded.role, metadata = excluded.metadata,
+      later_at_ms = excluded.later_at_ms, later_note = excluded.later_note
     WHERE excluded.rev >= rev
   `);
 }

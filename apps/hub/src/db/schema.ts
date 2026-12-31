@@ -170,6 +170,7 @@ export const markRequests = sqliteTable(
     outcome: integer("outcome").notNull().default(0),
     detail: text("detail").notNull().default(""),
     claimToken: text("claim_token").notNull().default(""),
+    note: text("note").notNull().default(""),
   },
   (t) => [index("mark_requests_pending_idx").on(t.machine, t.user, t.finishedAtMs, t.requestedAtMs)],
 );
@@ -182,9 +183,18 @@ export const TOLD = `((producer = ${Producer.CLAUDE_CODE_HOOK} AND hook_event_na
 
 /**
  * スキーマの DDL。drizzle-kit の migration ファイルを使わないのは、どれも CREATE ... IF NOT EXISTS で
- * center が起動時に自分で用意できる範囲だから。既存の表に列を足す変更が要るようになったらそのとき入れる
- * (agent_endpoints を agent_running の列にしなかったのはこのため)。
+ * center が起動時に自分で用意できる範囲だから。後から列を足した表は ADDED に書く
  */
+/**
+ * 後から足した列。無い DB では、events の写しの表は捨てて作り直し (rebuild)、元の無い表には列を足す (open.ts)。どちらも ddl より先に
+ * 済ませる
+ */
+export const ADDED: ({ table: string; column: string } & ({ rebuild: true } | { type: string }))[] = [
+  { table: "session_digest", column: "last_prompt_ms", rebuild: true },
+  { table: "session_state", column: "later_at_ms", rebuild: true },
+  { table: "mark_requests", column: "note", type: "TEXT NOT NULL DEFAULT ''" },
+];
+
 export const ddl = [
   sql`
     CREATE TABLE IF NOT EXISTS events (
@@ -210,10 +220,10 @@ export const ddl = [
   // session_state を作るときに宣言状態の event だけを引く (state.ts)。これが無いと events を全部読む。宣言状態の行だけを持つ
   // 部分 index にして、hook の event を数える他の計画に選ばれないようにする (#340)。部分 index は問い合わせの側にも同じ
   // リテラルが要るので、state.ts は producer を埋め込みで書く
-  // 1 つの session の会話を読むとき、間にあるツールの event (payload が数十 KB) を読まずに済ませる
-  sql.raw(`CREATE INDEX IF NOT EXISTS events_told_idx ON events (machine, os_user, session_id, received_at_ms, seq) WHERE ${TOLD}`),
   sql`DROP INDEX IF EXISTS events_producer_session_idx`,
   sql.raw(`CREATE INDEX IF NOT EXISTS events_state_session_idx ON events (machine, os_user, session_id) WHERE producer = ${Producer.CCX_SESSION_STATE}`),
+  // 1 つの session の会話を読むとき、間にあるツールの event (payload が数十 KB) を読まずに済ませる
+  sql.raw(`CREATE INDEX IF NOT EXISTS events_told_idx ON events (machine, os_user, session_id, received_at_ms, seq) WHERE ${TOLD}`),
   sql`
     CREATE TABLE IF NOT EXISTS agent_running (
       machine TEXT NOT NULL,
@@ -264,7 +274,8 @@ export const ddl = [
       finished_at_ms INTEGER,
       outcome INTEGER NOT NULL DEFAULT 0,
       detail TEXT NOT NULL DEFAULT '',
-      claim_token TEXT NOT NULL DEFAULT ''
+      claim_token TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT ''
     )
   `,
   sql`CREATE INDEX IF NOT EXISTS mark_requests_pending_idx ON mark_requests (machine, os_user, finished_at_ms, requested_at_ms)`,
@@ -333,6 +344,7 @@ export const ddl = [
       last_reply_ms INTEGER,
       last_reply_seq INTEGER,
       last_talked_ms INTEGER NOT NULL,
+      last_prompt_ms INTEGER,
       PRIMARY KEY (machine, os_user, agent, session_id)
     )
   `,
@@ -356,6 +368,8 @@ export const ddl = [
       task TEXT NOT NULL,
       role TEXT NOT NULL,
       metadata TEXT NOT NULL,
+      later_at_ms INTEGER,
+      later_note TEXT NOT NULL,
       PRIMARY KEY (machine, os_user, session_id)
     )
   `,

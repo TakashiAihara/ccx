@@ -166,3 +166,36 @@ test("置いたとき、起こす宛先を報告している agent を起こす"
     void agent.stop(true);
   }
 });
+
+const later = async (note = "", off = false) =>
+  (await client.requestMark({ key: { machine: "m1", user: "dev", sessionId: A }, mark: SessionMark.LATER, off, note })).request!;
+
+test("付ける依頼は待っているどの印にも取って代わる。外す依頼が消すのは同じ印の依頼だけ", async () => {
+  const first = await ask();
+  expect(await later("next")).toMatchObject({ id: first.id, mark: SessionMark.LATER, note: "next", off: false });
+  expect(await ask()).toMatchObject({ id: first.id, mark: SessionMark.ARCHIVED, note: "" });
+  // 「終わり」が待っているところで「あとで」を外しても、「終わり」は残る
+  const off = await later("", true);
+  expect(off.id).not.toBe(first.id);
+  expect((await claim())!).toMatchObject({ id: first.id, mark: SessionMark.ARCHIVED });
+});
+
+test("同じ session の印は、種類が違っても 1 つずつ順に渡す", async () => {
+  await ask();
+  const running = (await claim())!;
+  const next = await later("next");
+  expect(next.id).not.toBe(running.id);
+  expect(await claim()).toBeUndefined();
+  // 同じ印でも、添えた 1 行が違えば別の依頼
+  await finish(running);
+  const on = (await claim())!;
+  expect(on.id).toBe(next.id);
+  expect((await later("next")).id).toBe(next.id);
+  expect((await later("other")).id).not.toBe(next.id);
+});
+
+test("note は later を付けるときだけで、1 行に限る", async () => {
+  const req = (over: object) => code(client.requestMark({ key: { machine: "m1", user: "dev", sessionId: A }, mark: SessionMark.LATER, ...over }));
+  expect(await req({ note: "x".repeat(500) })).toBe("ok");
+  for (const over of [{ note: "x".repeat(501) }, { note: "a\nb" }, { note: "x", off: true }, { note: "x", mark: SessionMark.ARCHIVED }]) expect(await req(over)).toBe(Code.InvalidArgument);
+});

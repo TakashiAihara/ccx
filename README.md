@@ -154,6 +154,7 @@ ccx session mark archived     # this session (CLAUDE_CODE_SESSION_ID); or give a
 ccx session mark archived --off <id>
 ccx session mark archived <id> <id> …   # mark, label, task and role take any number of ids; one that fails is said on stderr, the rest are written, exit 1
 ccx session mark archived <id> -m d1    # have that machine's ccx-agent do it, through the center; waits there while the machine is off (full ids only)
+ccx session mark later --note "merge the PR"   # closed, but there is more to do; the center's /ui lists these apart
 ccx session pin [id...]       # keep ccx-agent from reclaiming this session when it goes idle; --off to allow it again
 ccx session label "scope｜step"
 ccx session task "kaneo ccx#1"
@@ -167,7 +168,8 @@ ccx session status [id]       # lifecycle (running / ended / remote) + flags, la
 
 Observed: `running` (a live pid), `ended` (a transcript here, no pid), `remote` (no transcript
 here, a copy in the store), `unknown` (no transcript here and no store to ask). Declared:
-`archived` (folded away — the word the Claude Desktop app uses), `pinned` (never reclaimed by
+`archived` (folded away — the word the Claude Desktop app uses), `later` (to be picked up again, with an optional line on what is next; setting it clears
+`archived` and the other way round), `pinned` (never reclaimed by
 ccx-agent's idle reaper, `docs/design/reap.md`), a
 free-text `label`, one external `task` reference and a free-text `role`. `ccx session ls` and `ccx tr ls` show them;
 `ccx tr push` carries them as `state.json` next to the transcript and `ccx tr pull` sets them on a
@@ -214,8 +216,8 @@ may be open; the message says whether any `ccx-agent` took it — or that it exp
 ten minutes it is never opened, taken but unanswered it may have been. `1` and `4` are the other machine's own
 `ccx session resume` exit codes, with
 its stderr. The center's page at `http://<center>:8791/ui` shows every session,
-split into the ones still to be sorted out, the running ones and the done ones, with what was asked and answered in each. Each has
-a button to open it and one to call it done (`mark archived` on that session's machine). It asks for the center's token once. The token stays in the browser's localStorage, and the center speaks plain http, so use the page only inside the LAN. Anyone holding the center's token can open
+split into the ones still to be sorted out, the ones for later, the running ones and the done ones, with what was asked and answered in each. Each has
+a button to open it and ones to call it done or for later (`mark archived` / `mark later` on that session's machine). It asks for the center's token once. The token stays in the browser's localStorage, and the center speaks plain http, so use the page only inside the LAN. Anyone holding the center's token can open
 a stopped session on any machine and any user: the request carries only the id, `--force` and
 `--wait`, and what runs there is that machine's own resume command.
 

@@ -154,8 +154,10 @@ The center serves a page at `/ui` over every session. Its purpose is finding the
 "for later" and forgotten, so it splits them by what is left to do (`ListSessions.view`), and each is in
 exactly one tab:
 
-- **unsorted**: not running, and nobody said it is over. A session whose machine stopped reporting is here
+- **unsorted**: not running, and nobody said it is over or for later. A session whose machine stopped reporting is here
   too, since a machine that went quiet is one way a session gets forgotten.
+- **later**: said to be picked up again (`later`, `session-state.md`), and not asked anything since. A row shows what
+  is next, which can be written on the session's screen.
 - **running**: in a fresh running list.
 - **done**: marked archived, and not running.
 
@@ -174,7 +176,7 @@ reclaimed it (`reap.md`). When neither reached the center the screen says so rat
 Open asks the machine's ccx-agent to resume it, as above. It is off, with the reason on the row, for a session
 whose machine has not reported and for a Devin session: the running list counts only Claude Code processes and
 `ccx session resume` opens only Claude Code. (That Devin sessions reach the center at all is inferred to be
-Devin running the hooks in Claude Code's settings.) Done marks the session as archived on its machine
+Devin running the hooks in Claude Code's settings.) Done and Later mark the session on its machine
 (`session-state.md`, "Marking a session on another machine"), and the row leaves the tab once that machine has
 done so and told the center. It works for a machine that is away and for Devin too: the request waits on the
 center, and can be taken back while it does. What was done in the last ten minutes stays above the list with a

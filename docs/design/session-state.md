@@ -9,13 +9,13 @@ it lives, and how it travels. (#127)
 | Kind | Values | Who writes it | Where it comes from |
 |---|---|---|---|
 | Observed | `running` / `ended` / `remote` / `unknown` | nobody — derived | a live pid (`~/.claude/sessions/<pid>.json`), a local transcript, a copy in the store |
-| Declared | `archived` (flag), `pinned` (flag), `label` (free text), `task` (one external reference), `role` (free text), `heartbeat` (on / off override), `metadata` (the user's own key/value) | a person or the session, through `ccx session` | files under `~/.claude/sessions/<id>/` |
+| Declared | `archived` (flag), `later` (when it was said, and one line), `pinned` (flag), `label` (free text), `task` (one external reference), `role` (free text), `heartbeat` (on / off override), `metadata` (the user's own key/value) | a person or the session, through `ccx session` | files under `~/.claude/sessions/<id>/` |
 
 `remote` means "no transcript on this machine, a copy in the store": it is what `push` + `prune`
 leave behind, and it is never typed by hand. `unknown` is what ccx says when it cannot tell — no
 local transcript and no store to ask — rather than guessing `ended` or `remote`.
 
-`archived` is the one flag: "folded away, not in the working set", the word the Claude Desktop app
+`archived` is the first flag: "folded away, not in the working set", the word the Claude Desktop app
 uses (user decision, 2026-09-21). It says nothing about where the transcript is — an archived
 session may still be on this machine, and a `remote` one need not be archived. What a person *does*
 with it — fold it in a list, push and prune it, close it — stays on the methodology side;
@@ -29,8 +29,16 @@ The center's fleet `SessionState` (`fleet.proto`) does not carry `pinned` (nor `
 center show it false. The reaper is local and reads the file on the machine it runs on, so nothing reads the pin
 from the center.
 
+`later` is "closed, but there is more to do": the thing people said on closing a session and that nothing kept, so
+the session was lost among the finished ones. It holds the time it was said and, optionally, one line on what is next
+(at most 500 characters; a list row shows it, it is not a notepad). It has no due date: what to do when is a task
+manager's (`scope.md`). It and `archived` exclude each other, so setting one clears the other. It stops counting once
+the session is asked something after it was said, because then it was picked up. Whoever reads it decides that, by
+comparing the two times; the file only records what was said. The comparison is with the last ask and not the last
+answer: a session told "mark this for later" sets the mark in the middle of a turn, and its own answer always comes after.
+
 There is no other flag on purpose. The top-level keys are the ones ccx defines — it acts on them
-(`archived`: `ccx-agent` and the `--archived` selectors; `pinned`: `ccx-agent`'s reaper; `heartbeat`: `ccx-agent`) or gives them a
+(`archived`: `ccx-agent` and the `--archived` selectors; `later`: the center, which lists it apart; `pinned`: `ccx-agent`'s reaper; `heartbeat`: `ccx-agent`) or gives them a
 fixed shape and a column (`label`, `task`, `role`).
 Everything else a workflow wants to hang on a session goes in `metadata` (#165, 2026-09-26,
 replacing #135's "the user's markers stay their own files"). ccx is a public tool, so which markers
@@ -46,6 +54,7 @@ Declared state is local first — a `ccx session mark` works with no center and 
 | Key | File | Form |
 |---|---|---|
 | `archived` | `~/.claude/sessions/<id>/archived` | empty file present = true |
+| `later` | `~/.claude/sessions/<id>/later` | first line: when it was said (ISO 8601 UTC); second line: what is next, may be empty. A file whose first line is not a time is no mark |
 | `pinned` | `~/.claude/sessions/<id>/pinned` | empty file present = true |
 | `label` | `…/label` | one line of text |
 | `task` | `…/task` | one line of text, e.g. `kaneo ccx#1`, `owner/repo#123` |
@@ -163,7 +172,8 @@ missing (`null`) is "the center / the store has not heard", not "no mark".
 |---|---|
 | `ccx session mark archived [id...] [--off]` | set or clear the flag; report the whole state to the center if one is configured. With several ids, one that fails is said on stderr, the rest are written, and the exit is 1; the center gets one report for the batch |
 | `ccx session mark archived <id...> -m <machine> [-u <user>] [--off]` | ask that machine's ccx-agent to do it, through the center (below). Full ids only |
-| `ccx session mark <flag> [id...] --if-unused-since <time>` | the same as without it, but refuse a session that is running here or whose transcript changed after that time. What ccx-agent passes for a request from elsewhere |
+| `ccx session mark later [id...] [--note <text>] [--off]` | say that the session is to be picked up again, with what is next; the same `-m` as above asks another machine |
+| `ccx session mark <mark> [id...] --if-unused-since <time>` | the same as without it, but refuse a session that is running here or whose transcript changed after that time. What ccx-agent passes for a request from elsewhere |
 | `ccx session pin [id...] [--off]` | set or clear `pinned` (the same as `mark pinned`); report as above |
 | `ccx session label <text> [id...]` | set the label; an empty string clears it; report as above |
 | `ccx session task <ref> [id...]` | set the task reference; an empty string clears it; report as above |
@@ -210,7 +220,7 @@ the center holds a copy, so the center does not write the mark itself. It keeps 
 machine's ccx-agent takes it and runs `ccx session mark`, and the report that command always sends
 brings the center's copy up to date (`ccx.v1.MarkService`, `packages/proto/ccx/v1/mark.proto`). The
 shape is the resume request's (`resume.md`): the agent asks every 5 s or when the center wakes it, a
-claim carries a token, and a result under an older token is refused. Only `archived` can be asked for.
+claim carries a token, and a result under an older token is refused. `archived` and `later` can be asked for.
 
 What differs from a resume request:
 
@@ -222,9 +232,9 @@ What differs from a resume request:
   from two clocks (the center's and the machine's), so a request made within their difference of the
   session's last write can be refused; asking again later works. No transcript there (pruned, or a
   Devin session) is not a reason to refuse. Taking the mark back (`--off`) has no such check.
-- There is one waiting request per session. Asking again, or for the opposite, replaces it and moves
-  its time to now. While an agent is running one, an opposite request waits behind it, so the last
-  word is the one that stays.
+- A new request replaces the one that waits for the same session, and moves its time to now: setting a mark
+  replaces any, since `archived` and `later` exclude each other; taking one off replaces only a request about
+  that same mark. While an agent is running one, the next waits behind it, so the last word is the one that stays.
 
 A claimed request whose result does not come back within 180 s is offered again; marking twice does
 no harm. An agent from before this service never asks, so requests for its machine wait until it is

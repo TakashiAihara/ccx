@@ -131,12 +131,14 @@ type SessionView int32
 const (
 	// 分けない。
 	SessionView_SESSION_VIEW_UNSPECIFIED SessionView = 0
-	// 動いておらず (動いているか分からないものを含む)、終わりとも言われていない。
+	// 動いておらず (動いているか分からないものを含む)、終わりとも、あとでとも言われていない。
 	SessionView_SESSION_VIEW_UNSORTED SessionView = 1
 	// 動いている。
 	SessionView_SESSION_VIEW_RUNNING SessionView = 2
 	// archived の印があり、動いていない。
 	SessionView_SESSION_VIEW_DONE SessionView = 3
+	// later の印があり、その後に続きを頼まれておらず、動いていない。
+	SessionView_SESSION_VIEW_LATER SessionView = 4
 )
 
 // Enum value maps for SessionView.
@@ -146,12 +148,14 @@ var (
 		1: "SESSION_VIEW_UNSORTED",
 		2: "SESSION_VIEW_RUNNING",
 		3: "SESSION_VIEW_DONE",
+		4: "SESSION_VIEW_LATER",
 	}
 	SessionView_value = map[string]int32{
 		"SESSION_VIEW_UNSPECIFIED": 0,
 		"SESSION_VIEW_UNSORTED":    1,
 		"SESSION_VIEW_RUNNING":     2,
 		"SESSION_VIEW_DONE":        3,
+		"SESSION_VIEW_LATER":       4,
 	}
 )
 
@@ -293,7 +297,9 @@ type Session struct {
 	// 読んだ状態。
 	Liveness Liveness `protobuf:"varint,10,opt,name=liveness,proto3,enum=ccx.v1.Liveness" json:"liveness,omitempty"`
 	// 何を頼まれ、最後に何と答えたか。会話の event が 1 件も届いていなければ未設定。
-	Digest        *SessionDigest `protobuf:"bytes,11,opt,name=digest,proto3" json:"digest,omitempty"`
+	Digest *SessionDigest `protobuf:"bytes,11,opt,name=digest,proto3" json:"digest,omitempty"`
+	// いまどれに入るか。
+	View          SessionView `protobuf:"varint,12,opt,name=view,proto3,enum=ccx.v1.SessionView" json:"view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -405,6 +411,13 @@ func (x *Session) GetDigest() *SessionDigest {
 	return nil
 }
 
+func (x *Session) GetView() SessionView {
+	if x != nil {
+		return x.View
+	}
+	return SessionView_SESSION_VIEW_UNSPECIFIED
+}
+
 // session の会話の抜き書き。hook の payload (UserPromptSubmit の prompt、Stop の
 // last_assistant_message) をそのまま写したもので、要約や推定はしない。heartbeat の往復は
 // 会話ではないので、どの値にも入れない。本文は頭の 300 文字までで、切ったときは末尾が「…」。
@@ -489,7 +502,12 @@ type SessionState struct {
 	// 利用者の key/value。center は意味を持たずに運ぶ (#165)
 	Metadata map[string]string `protobuf:"bytes,4,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// 役割 (worker / pm 等の自由文字列)。ccx は値に意味を持たない (docs/design/session-state.md の Role)
-	Role          string `protobuf:"bytes,5,opt,name=role,proto3" json:"role,omitempty"`
+	Role string `protobuf:"bytes,5,opt,name=role,proto3" json:"role,omitempty"`
+	// 「あとで」と言われた時刻 (そのマシンの時計)。未設定なら言われていない。言われた後に続きを頼まれていれば、もう
+	// 効いていない (Session.view)。
+	LaterAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=later_at,json=laterAt,proto3" json:"later_at,omitempty"`
+	// 次にやることの 1 行。空のこともある。
+	LaterNote     string `protobuf:"bytes,7,opt,name=later_note,json=laterNote,proto3" json:"later_note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -555,6 +573,20 @@ func (x *SessionState) GetMetadata() map[string]string {
 func (x *SessionState) GetRole() string {
 	if x != nil {
 		return x.Role
+	}
+	return ""
+}
+
+func (x *SessionState) GetLaterAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LaterAt
+	}
+	return nil
+}
+
+func (x *SessionState) GetLaterNote() string {
+	if x != nil {
+		return x.LaterNote
 	}
 	return ""
 }
@@ -1295,7 +1327,7 @@ const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\x04user\x18\x02 \x01(\tR\x04user\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x03 \x01(\tR\tsessionId\x12'\n" +
-	"\x05agent\x18\x04 \x01(\x0e2\x11.ccx.v1.AgentKindR\x05agent\"\xdc\x03\n" +
+	"\x05agent\x18\x04 \x01(\x0e2\x11.ccx.v1.AgentKindR\x05agent\"\x85\x04\n" +
 	"\aSession\x12$\n" +
 	"\x03key\x18\x01 \x01(\v2\x12.ccx.v1.SessionKeyR\x03key\x129\n" +
 	"\n" +
@@ -1310,20 +1342,24 @@ const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\x05state\x18\t \x01(\v2\x14.ccx.v1.SessionStateR\x05state\x12,\n" +
 	"\bliveness\x18\n" +
 	" \x01(\x0e2\x10.ccx.v1.LivenessR\bliveness\x12-\n" +
-	"\x06digest\x18\v \x01(\v2\x15.ccx.v1.SessionDigestR\x06digest\"\xa4\x01\n" +
+	"\x06digest\x18\v \x01(\v2\x15.ccx.v1.SessionDigestR\x06digest\x12'\n" +
+	"\x04view\x18\f \x01(\x0e2\x13.ccx.v1.SessionViewR\x04view\"\xa4\x01\n" +
 	"\rSessionDigest\x12!\n" +
 	"\ffirst_prompt\x18\x01 \x01(\tR\vfirstPrompt\x12\x1d\n" +
 	"\n" +
 	"last_reply\x18\x02 \x01(\tR\tlastReply\x12\x14\n" +
 	"\x05turns\x18\x03 \x01(\rR\x05turns\x12;\n" +
 	"\vlast_talked\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"lastTalked\"\xe5\x01\n" +
+	"lastTalked\"\xbb\x02\n" +
 	"\fSessionState\x12\x1a\n" +
 	"\barchived\x18\x01 \x01(\bR\barchived\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
 	"\x04task\x18\x03 \x01(\tR\x04task\x12>\n" +
 	"\bmetadata\x18\x04 \x03(\v2\".ccx.v1.SessionState.MetadataEntryR\bmetadata\x12\x12\n" +
-	"\x04role\x18\x05 \x01(\tR\x04role\x1a;\n" +
+	"\x04role\x18\x05 \x01(\tR\x04role\x125\n" +
+	"\blater_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\alaterAt\x12\x1d\n" +
+	"\n" +
+	"later_note\x18\a \x01(\tR\tlaterNote\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xde\x02\n" +
@@ -1396,12 +1432,13 @@ const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\bLiveness\x12\x18\n" +
 	"\x14LIVENESS_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10LIVENESS_RUNNING\x10\x01\x12\x14\n" +
-	"\x10LIVENESS_STOPPED\x10\x02*w\n" +
+	"\x10LIVENESS_STOPPED\x10\x02*\x8f\x01\n" +
 	"\vSessionView\x12\x1c\n" +
 	"\x18SESSION_VIEW_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15SESSION_VIEW_UNSORTED\x10\x01\x12\x18\n" +
 	"\x14SESSION_VIEW_RUNNING\x10\x02\x12\x15\n" +
-	"\x11SESSION_VIEW_DONE\x10\x032\xe3\x01\n" +
+	"\x11SESSION_VIEW_DONE\x10\x03\x12\x16\n" +
+	"\x12SESSION_VIEW_LATER\x10\x042\xe3\x01\n" +
 	"\fFleetService\x12I\n" +
 	"\fListSessions\x12\x1b.ccx.v1.ListSessionsRequest\x1a\x1c.ccx.v1.ListSessionsResponse\x12C\n" +
 	"\n" +
@@ -1456,33 +1493,35 @@ var file_ccx_v1_fleet_proto_depIdxs = []int32{
 	6,  // 5: ccx.v1.Session.state:type_name -> ccx.v1.SessionState
 	1,  // 6: ccx.v1.Session.liveness:type_name -> ccx.v1.Liveness
 	5,  // 7: ccx.v1.Session.digest:type_name -> ccx.v1.SessionDigest
-	17, // 8: ccx.v1.SessionDigest.last_talked:type_name -> google.protobuf.Timestamp
-	16, // 9: ccx.v1.SessionState.metadata:type_name -> ccx.v1.SessionState.MetadataEntry
-	17, // 10: ccx.v1.EventRecord.received_at:type_name -> google.protobuf.Timestamp
-	18, // 11: ccx.v1.EventRecord.producer:type_name -> ccx.v1.Producer
-	2,  // 12: ccx.v1.ListSessionsRequest.view:type_name -> ccx.v1.SessionView
-	4,  // 13: ccx.v1.ListSessionsResponse.sessions:type_name -> ccx.v1.Session
-	17, // 14: ccx.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
-	17, // 15: ccx.v1.ListEventsRequest.until:type_name -> google.protobuf.Timestamp
-	7,  // 16: ccx.v1.ListEventsResponse.events:type_name -> ccx.v1.EventRecord
-	3,  // 17: ccx.v1.GetSessionRequest.key:type_name -> ccx.v1.SessionKey
-	4,  // 18: ccx.v1.GetSessionResponse.session:type_name -> ccx.v1.Session
-	14, // 19: ccx.v1.GetSessionResponse.turns:type_name -> ccx.v1.Turn
-	15, // 20: ccx.v1.GetSessionResponse.ending:type_name -> ccx.v1.Ending
-	17, // 21: ccx.v1.Turn.asked_at:type_name -> google.protobuf.Timestamp
-	17, // 22: ccx.v1.Turn.answered_at:type_name -> google.protobuf.Timestamp
-	17, // 23: ccx.v1.Ending.at:type_name -> google.protobuf.Timestamp
-	8,  // 24: ccx.v1.FleetService.ListSessions:input_type -> ccx.v1.ListSessionsRequest
-	10, // 25: ccx.v1.FleetService.ListEvents:input_type -> ccx.v1.ListEventsRequest
-	12, // 26: ccx.v1.FleetService.GetSession:input_type -> ccx.v1.GetSessionRequest
-	9,  // 27: ccx.v1.FleetService.ListSessions:output_type -> ccx.v1.ListSessionsResponse
-	11, // 28: ccx.v1.FleetService.ListEvents:output_type -> ccx.v1.ListEventsResponse
-	13, // 29: ccx.v1.FleetService.GetSession:output_type -> ccx.v1.GetSessionResponse
-	27, // [27:30] is the sub-list for method output_type
-	24, // [24:27] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	2,  // 8: ccx.v1.Session.view:type_name -> ccx.v1.SessionView
+	17, // 9: ccx.v1.SessionDigest.last_talked:type_name -> google.protobuf.Timestamp
+	16, // 10: ccx.v1.SessionState.metadata:type_name -> ccx.v1.SessionState.MetadataEntry
+	17, // 11: ccx.v1.SessionState.later_at:type_name -> google.protobuf.Timestamp
+	17, // 12: ccx.v1.EventRecord.received_at:type_name -> google.protobuf.Timestamp
+	18, // 13: ccx.v1.EventRecord.producer:type_name -> ccx.v1.Producer
+	2,  // 14: ccx.v1.ListSessionsRequest.view:type_name -> ccx.v1.SessionView
+	4,  // 15: ccx.v1.ListSessionsResponse.sessions:type_name -> ccx.v1.Session
+	17, // 16: ccx.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
+	17, // 17: ccx.v1.ListEventsRequest.until:type_name -> google.protobuf.Timestamp
+	7,  // 18: ccx.v1.ListEventsResponse.events:type_name -> ccx.v1.EventRecord
+	3,  // 19: ccx.v1.GetSessionRequest.key:type_name -> ccx.v1.SessionKey
+	4,  // 20: ccx.v1.GetSessionResponse.session:type_name -> ccx.v1.Session
+	14, // 21: ccx.v1.GetSessionResponse.turns:type_name -> ccx.v1.Turn
+	15, // 22: ccx.v1.GetSessionResponse.ending:type_name -> ccx.v1.Ending
+	17, // 23: ccx.v1.Turn.asked_at:type_name -> google.protobuf.Timestamp
+	17, // 24: ccx.v1.Turn.answered_at:type_name -> google.protobuf.Timestamp
+	17, // 25: ccx.v1.Ending.at:type_name -> google.protobuf.Timestamp
+	8,  // 26: ccx.v1.FleetService.ListSessions:input_type -> ccx.v1.ListSessionsRequest
+	10, // 27: ccx.v1.FleetService.ListEvents:input_type -> ccx.v1.ListEventsRequest
+	12, // 28: ccx.v1.FleetService.GetSession:input_type -> ccx.v1.GetSessionRequest
+	9,  // 29: ccx.v1.FleetService.ListSessions:output_type -> ccx.v1.ListSessionsResponse
+	11, // 30: ccx.v1.FleetService.ListEvents:output_type -> ccx.v1.ListEventsResponse
+	13, // 31: ccx.v1.FleetService.GetSession:output_type -> ccx.v1.GetSessionResponse
+	29, // [29:32] is the sub-list for method output_type
+	26, // [26:29] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_ccx_v1_fleet_proto_init() }

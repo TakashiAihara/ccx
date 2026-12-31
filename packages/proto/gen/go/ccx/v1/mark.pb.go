@@ -29,6 +29,8 @@ const (
 	SessionMark_SESSION_MARK_UNSPECIFIED SessionMark = 0
 	// `ccx session mark archived`。
 	SessionMark_SESSION_MARK_ARCHIVED SessionMark = 1
+	// `ccx session mark later`。
+	SessionMark_SESSION_MARK_LATER SessionMark = 2
 )
 
 // Enum value maps for SessionMark.
@@ -36,10 +38,12 @@ var (
 	SessionMark_name = map[int32]string{
 		0: "SESSION_MARK_UNSPECIFIED",
 		1: "SESSION_MARK_ARCHIVED",
+		2: "SESSION_MARK_LATER",
 	}
 	SessionMark_value = map[string]int32{
 		"SESSION_MARK_UNSPECIFIED": 0,
 		"SESSION_MARK_ARCHIVED":    1,
+		"SESSION_MARK_LATER":       2,
 	}
 )
 
@@ -139,7 +143,9 @@ type MarkRequest struct {
 	// `ccx session mark` の出力。
 	Detail string `protobuf:"bytes,9,opt,name=detail,proto3" json:"detail,omitempty"`
 	// 最後に取った ccx-agent に渡した印。FinishMark で返してもらい、取り直された後の古い結果を断る。
-	ClaimToken    string `protobuf:"bytes,10,opt,name=claim_token,json=claimToken,proto3" json:"claim_token,omitempty"`
+	ClaimToken string `protobuf:"bytes,10,opt,name=claim_token,json=claimToken,proto3" json:"claim_token,omitempty"`
+	// later に添える 1 行 (`--note`)。
+	Note          string `protobuf:"bytes,11,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -244,11 +250,20 @@ func (x *MarkRequest) GetClaimToken() string {
 	return ""
 }
 
+func (x *MarkRequest) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
 type RequestMarkRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           *SessionKey            `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	Mark          SessionMark            `protobuf:"varint,2,opt,name=mark,proto3,enum=ccx.v1.SessionMark" json:"mark,omitempty"`
-	Off           bool                   `protobuf:"varint,3,opt,name=off,proto3" json:"off,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   *SessionKey            `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Mark  SessionMark            `protobuf:"varint,2,opt,name=mark,proto3,enum=ccx.v1.SessionMark" json:"mark,omitempty"`
+	Off   bool                   `protobuf:"varint,3,opt,name=off,proto3" json:"off,omitempty"`
+	// later を付けるときだけ。制御文字と改行は入れられず、500 文字まで。
+	Note          string `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -302,6 +317,13 @@ func (x *RequestMarkRequest) GetOff() bool {
 		return x.Off
 	}
 	return false
+}
+
+func (x *RequestMarkRequest) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
 }
 
 type RequestMarkResponse struct {
@@ -677,7 +699,7 @@ var File_ccx_v1_mark_proto protoreflect.FileDescriptor
 
 const file_ccx_v1_mark_proto_rawDesc = "" +
 	"\n" +
-	"\x11ccx/v1/mark.proto\x12\x06ccx.v1\x1a\x12ccx/v1/fleet.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9d\x03\n" +
+	"\x11ccx/v1/mark.proto\x12\x06ccx.v1\x1a\x12ccx/v1/fleet.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb1\x03\n" +
 	"\vMarkRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12$\n" +
 	"\x03key\x18\x02 \x01(\v2\x12.ccx.v1.SessionKeyR\x03key\x12'\n" +
@@ -692,11 +714,13 @@ const file_ccx_v1_mark_proto_rawDesc = "" +
 	"\x06detail\x18\t \x01(\tR\x06detail\x12\x1f\n" +
 	"\vclaim_token\x18\n" +
 	" \x01(\tR\n" +
-	"claimToken\"u\n" +
+	"claimToken\x12\x12\n" +
+	"\x04note\x18\v \x01(\tR\x04note\"\x89\x01\n" +
 	"\x12RequestMarkRequest\x12$\n" +
 	"\x03key\x18\x01 \x01(\v2\x12.ccx.v1.SessionKeyR\x03key\x12'\n" +
 	"\x04mark\x18\x02 \x01(\x0e2\x13.ccx.v1.SessionMarkR\x04mark\x12\x10\n" +
-	"\x03off\x18\x03 \x01(\bR\x03off\"D\n" +
+	"\x03off\x18\x03 \x01(\bR\x03off\x12\x12\n" +
+	"\x04note\x18\x04 \x01(\tR\x04note\"D\n" +
 	"\x13RequestMarkResponse\x12-\n" +
 	"\arequest\x18\x01 \x01(\v2\x13.ccx.v1.MarkRequestR\arequest\"|\n" +
 	"\x17ListMarkRequestsRequest\x12\x18\n" +
@@ -719,10 +743,11 @@ const file_ccx_v1_mark_proto_rawDesc = "" +
 	"\vclaim_token\x18\x04 \x01(\tR\n" +
 	"claimToken\"C\n" +
 	"\x12FinishMarkResponse\x12-\n" +
-	"\arequest\x18\x01 \x01(\v2\x13.ccx.v1.MarkRequestR\arequest*F\n" +
+	"\arequest\x18\x01 \x01(\v2\x13.ccx.v1.MarkRequestR\arequest*^\n" +
 	"\vSessionMark\x12\x1c\n" +
 	"\x18SESSION_MARK_UNSPECIFIED\x10\x00\x12\x19\n" +
-	"\x15SESSION_MARK_ARCHIVED\x10\x01*[\n" +
+	"\x15SESSION_MARK_ARCHIVED\x10\x01\x12\x16\n" +
+	"\x12SESSION_MARK_LATER\x10\x02*[\n" +
 	"\vMarkOutcome\x12\x1c\n" +
 	"\x18MARK_OUTCOME_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11MARK_OUTCOME_DONE\x10\x01\x12\x17\n" +

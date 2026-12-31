@@ -180,7 +180,7 @@ function Search({ tab, query }: { tab: Tab; query: string }) {
   return <input type="search" maxLength={200} aria-label="検索" placeholder="会話・呼び名・場所・マシンから探す" value={value} onChange={(e) => setValue(e.target.value)} />;
 }
 
-/** 終わりにした session は一覧から消えるので、取り消す道をここに残す */
+/** 印を付けた session は見ている一覧から消えるので、取り消す道をここに残す */
 function RecentStrip() {
   const { latest, error } = useRequests();
   const recent = recentOf(latest, Date.now());
@@ -206,8 +206,8 @@ function RecentRow({ r }: { r: Recent }) {
       <a href={sessionHref(r.key)}>{names.get(idOf(r.key)) ?? `${r.key.machine} の ${r.key.sessionId.slice(0, 8)}`}</a>
       <span>{m.error || r.note}</span>
       {r.undo && (
-        <button type="button" disabled={m.busy} onClick={() => m.mark(r.key, true)}>
-          元に戻す
+        <button type="button" disabled={m.busy} onClick={() => m.mark(r.key, { label: "", mark: r.undo!.mark, off: true })}>
+          未整理に戻す
         </button>
       )}
     </li>

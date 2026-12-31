@@ -393,7 +393,7 @@ describe("session state events (producer 2, #127)", () => {
     const rows = listSessions(db, { limit: 10 });
     const s1 = rows.find((r) => r.sessionId === "s1")!;
     const s2 = rows.find((r) => r.sessionId === "s2")!;
-    expect(s1.state).toEqual({ archived: true, label: "second", task: "kaneo ccx#1", role: "worker", metadata: {} });
+    expect(s1.state).toEqual({ archived: true, label: "second", task: "kaneo ccx#1", role: "worker", metadata: {}, later: null });
     // hook の統計に state event は乗らない
     expect(s1.eventCount).toBe(1);
     expect(s1.lastHook).toBe("PostToolUse");
@@ -457,10 +457,10 @@ describe("session state events (producer 2, #127)", () => {
     const rows = listSessions(db, { limit: 10 });
     expect(rows.map((r) => r.sessionId)).toEqual(["s3"]);
     // 型の合わない値は落とす (truthy な文字列は true ではない)
-    expect(rows[0]!.state).toEqual({ archived: false, label: "", task: "t", role: "", metadata: {} });
+    expect(rows[0]!.state).toEqual({ archived: false, label: "", task: "t", role: "", metadata: {}, later: null });
     // その session 宛ての読めない state が後から届いても、前の読める state が残る (墓標にならない)
     ingest(db, [ev({ producer: 2, payload: { session_id: "s3", state: "broken" } }), ev({ producer: 2, payload: { session_id: "s3", state: ["archived"] } })]);
-    expect(listSessions(db, { limit: 10 }).find((r) => r.sessionId === "s3")!.state).toEqual({ archived: false, label: "", task: "t", role: "", metadata: {} });
+    expect(listSessions(db, { limit: 10 }).find((r) => r.sessionId === "s3")!.state).toEqual({ archived: false, label: "", task: "t", role: "", metadata: {}, later: null });
     // 読めない state しか無ければ null
     ingest(db, [hook("s4"), ev({ producer: 2, payload: { session_id: "s4", state: "broken" } })]);
     expect(listSessions(db, { limit: 10 }).find((r) => r.sessionId === "s4")!.state).toBeNull();

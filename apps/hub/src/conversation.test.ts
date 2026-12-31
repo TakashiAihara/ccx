@@ -170,21 +170,34 @@ test("GetSession refuses a key that is not whole, and a session the center never
 test("every session is in exactly one view", async () => {
   const mark = (id: string, archived: boolean) =>
     put(50, { session_id: id, state: { archived, label: "", task: "", role: "", metadata: {} }, rev: 1 }, { producer: Producer.CCX_SESSION_STATE });
+  const later = (id: string, at: number) =>
+    put(at, { session_id: id, state: { archived: false, later: { at: new Date(at).toISOString(), note: "next" } }, rev: at }, { producer: Producer.CCX_SESSION_STATE });
   for (const id of ["open", "done", "undone", "live", "live-done"]) put(10, { session_id: id, hook_event_name: "SessionStart" });
   put(10, { session_id: "away", hook_event_name: "SessionStart" }, { machine: "m2" });
   mark("done", true);
   mark("undone", false);
   mark("live-done", true);
-  running(["live", "live-done"]);
+  // said while the session was still answering: the answer that follows does not undo it, the next ask does
+  for (const id of ["later", "picked-up", "live-later"]) {
+    put(10, { session_id: id, hook_event_name: "UserPromptSubmit", prompt: "leave it for later" });
+    later(id, 20);
+    put(30, { session_id: id, hook_event_name: "Stop", last_assistant_message: "ok" });
+  }
+  put(40, { session_id: "picked-up", hook_event_name: "UserPromptSubmit", prompt: "go on" });
+  running(["live", "live-done", "live-later"]);
   const view = async (v: SessionView) => {
     const res = await client().listSessions({ view: v });
     expect(res.totalSize).toBe(res.sessions.length);
+    for (const s of res.sessions) if (v !== SessionView.UNSPECIFIED) expect(s.view).toBe(v);
     return res.sessions.map((s) => s.key!.sessionId).sort();
   };
-  expect(await view(SessionView.UNSORTED)).toEqual(["away", "open", "undone"]);
-  expect(await view(SessionView.RUNNING)).toEqual(["live", "live-done"]);
+  expect(await view(SessionView.UNSORTED)).toEqual(["away", "open", "picked-up", "undone"]);
+  expect(await view(SessionView.RUNNING)).toEqual(["live", "live-done", "live-later"]);
   expect(await view(SessionView.DONE)).toEqual(["done"]);
-  expect(await view(SessionView.UNSPECIFIED)).toHaveLength(6);
+  expect(await view(SessionView.LATER)).toEqual(["later"]);
+  expect(await view(SessionView.UNSPECIFIED)).toHaveLength(9);
+  const s = (await client().listSessions({ query: "next", view: SessionView.LATER })).sessions[0]!;
+  expect([s.state!.laterNote, Number(s.state!.laterAt!.nanos)]).toEqual(["next", 20_000_000]);
   // the other two filters say nothing next to a view
   expect((await client().listSessions({ view: SessionView.DONE, stoppedOnly: true })).totalSize).toBe(1);
   expect(await code(client().listSessions({ view: 99 as SessionView }))).toBe(Code.InvalidArgument);
