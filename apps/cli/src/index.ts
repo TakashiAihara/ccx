@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { Command } from "commander";
 import { realpath, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -35,7 +36,7 @@ import {
   type Lifecycle,
 } from "@ccx/core";
 
-import { Liveness, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { Liveness, type Session, type SessionState } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 
 import pkg from "../package.json" with { type: "json" };
@@ -357,6 +358,11 @@ const session = program
  */
 type RowLifecycle = Lifecycle | "stopped" | "";
 
+/** center の写しは「あとで」の時刻と 1 行を別々の欄で持つ */
+function declaredThere(s: SessionState): DeclaredState {
+  return normalizeDeclared({ ...s, later: s.laterAt && { at: timestampDate(s.laterAt).toISOString(), note: s.laterNote } });
+}
+
 /**
  * 他のマシンの行。動いているかどうかは、そのマシンの ccx-agent が送った一覧から center が
  * 導いた値 (#261、fleet.proto の liveness)。UNSPECIFIED はその一覧が無いか古いということ
@@ -424,7 +430,7 @@ session
           });
         } else {
           lifecycle = remoteLifecycle(s);
-          state = s.state ? normalizeDeclared(s.state) : null;
+          state = s.state ? declaredThere(s.state) : null;
         }
         return { s, lifecycle, state };
       }),

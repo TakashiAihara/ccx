@@ -13,6 +13,8 @@ import { join } from "node:path";
 import { openDb } from "@ccx/hub/src/db/open.ts";
 import { ObjectStore } from "@ccx/hub/src/objects.ts";
 import { createApp } from "@ccx/hub/src/server.ts";
+import { ingest } from "@ccx/hub/src/store.ts";
+import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 import { MarkOutcome, MarkService, SessionMark } from "@ccx/proto/ccx/v1/mark_pb.ts";
 
 import { centerTransport } from "./fleet.ts";
@@ -39,8 +41,9 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-async function mark(args: string[], env: Record<string, string> = {}) {
-  const proc = Bun.spawn(["bun", CLI, "session", "mark", ...args], {
+const mark = (args: string[], env: Record<string, string> = {}) => session(["mark", ...args], env);
+async function session(args: string[], env: Record<string, string> = {}) {
+  const proc = Bun.spawn(["bun", CLI, "session", ...args], {
     env: {
       ...process.env,
       CLAUDE_CONFIG_DIR: home,
@@ -149,4 +152,22 @@ test("later は時刻と 1 行を添えて残り、別のマシンにも頼め�
     const bad = await mark(args);
     expect([bad.code, bad.stderr.includes("--note goes with setting later")]).toEqual([1, true]);
   }
+});
+
+test("付かない note は、別のマシンに頼む前に理由を言って断る", async () => {
+  for (const note of ["two\nlines", "x".repeat(501)]) {
+    const r = await mark(["later", B, "--note", note, "-m", "m2", "-u", "dev"]);
+    expect([r.code, r.stderr.includes("invalid note"), r.stderr.includes("did not answer")]).toEqual([1, true, false]);
+  }
+  expect((await agent.listMarkRequests({})).requests).toEqual([]);
+});
+
+test("別のマシンの session の「あとで」は、時刻も 1 行も ls に出る", async () => {
+  const at = "2026-12-30T01:02:03.000Z";
+  const put = (seq: number, producer: Producer, payload: object) =>
+    ingest(db, [{ eventId: `e${seq}`, machine: "m2", user: "dev", seq, receivedAtMs: Date.now(), producer, payload: new TextEncoder().encode(JSON.stringify({ session_id: B, ...payload })) }]);
+  put(1, Producer.CLAUDE_CODE_HOOK, { hook_event_name: "Stop", cwd: "/w" });
+  put(2, Producer.CCX_SESSION_STATE, { state: { archived: false, later: { at, note: "ask first" } }, rev: 1 });
+  const r = await session(["ls", "--json"]);
+  expect((JSON.parse(r.stdout) as { state: { later: unknown } }[]).map((s) => s.state.later)).toEqual([{ at, note: "ask first" }]);
 });
