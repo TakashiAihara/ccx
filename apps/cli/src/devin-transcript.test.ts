@@ -6,6 +6,7 @@
 
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -273,13 +274,42 @@ describe("devin: prune", () => {
     await seed(ID, atif([step(1)]));
     await push();
     const later = atif([step(1), step(2)]);
+    let asked = 0;
     const r = await prune(async () => {
-      await seed(ID, later);
+      asked += 1;
+      if (asked === 1) await seed(ID, later);
       return false;
     });
     expect(r).toMatchObject({ status: "refused", reason: expect.stringContaining("changed while") });
     expect(await readdir(paths.transcripts)).toEqual([`${ID}.json`]);
     expect(await Bun.file((await local()).path).text()).toBe(later);
+  });
+
+  test("a session that starts just before the file is moved aside gets it back; a file kept earlier is not overwritten", async () => {
+    const body = atif([step(1)]);
+    await seed(ID, body);
+    await push();
+    // 1 回目 (移す前) は止まっていて、2 回目 (移した後) は動いている / 分からない
+    for (const second of [true, null]) {
+      const answers: (boolean | null)[] = [false, second];
+      expect((await prune(() => Promise.resolve(answers.shift()!))).status).toBe("refused");
+      expect(await readdir(paths.transcripts)).toEqual([`${ID}.json`]);
+    }
+
+    // 移した後に Devin が新しい記録を書いたら、どちらも残す。次の prune も残したほうに触らない
+    const newer = atif([step(1), step(2)]);
+    let asked = 0;
+    const r = await prune(async () => {
+      asked += 1;
+      if (asked === 2) await seed(ID, newer);
+      return asked === 2;
+    });
+    expect(r.reason).toContain("is kept as");
+    await push();
+    expect((await prune()).status).toBe("pruned");
+    const left = await readdir(paths.transcripts);
+    expect(left).toHaveLength(1);
+    expect(await Bun.file(join(paths.transcripts, left[0]!)).text()).toBe(body);
   });
 
   test("another machine's session of the same name is not this one's copy", async () => {
@@ -308,6 +338,24 @@ describe("devin: pull", () => {
     const forced = await pullDevin(A, ID, { home, paths, force: true });
     expect(await Bun.file(forced.path).text()).toBe(body);
     expect(await Bun.file(forced.replaced!).text()).toBe(atif([step(9)]));
+  });
+
+  test("a file Devin writes while the copy is being fetched is not replaced", async () => {
+    await seed(ID, atif([step(1)]));
+    await push();
+    const path = (await local()).path;
+    await rm(path);
+    const written = atif([step(7)]);
+    // 手元に無いことを見た後、transcript.json を取りに行く時点で Devin が書く
+    const slow = new TranscriptClient(A.store, A.origin);
+    const file = slow.s3.file.bind(slow.s3);
+    slow.s3.file = ((key: string) => {
+      if (key.endsWith("/transcript.json")) writeFileSync(path, written);
+      return file(key);
+    }) as typeof slow.s3.file;
+    await expect(pullDevin(slow, ID, { home, paths })).rejects.toThrow(/different content/);
+    expect(await readdir(paths.transcripts)).toEqual([`${ID}.json`]);
+    expect(await Bun.file(path).text()).toBe(written);
   });
 
   test("a damaged copy is not installed", async () => {

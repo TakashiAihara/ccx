@@ -125,7 +125,7 @@ The transcript is stored in Devin's own form, byte for byte, as `transcript.json
 
 `prune` refuses a session whose lock is held, and also one it cannot tell about (no `/proc/locks` on
 macOS, no `session_locks`). `--ended` leaves those out with a line on stderr. It moves the file aside,
-hashes it once more and only then deletes it, so a turn written during the check is put back.
+looks at the lock and hashes it once more, and only then deletes it, so a turn written during the check is put back.
 
 Not covered: a session with no JSON. Devin keeps about the newest 100 files (d1, 2026-12-11: 1,389 of 1,489
 sessions had none), so older conversations are only in `sessions.db`, and what was never pushed before

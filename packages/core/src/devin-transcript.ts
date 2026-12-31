@@ -20,6 +20,7 @@
  */
 
 import { Database } from "bun:sqlite";
+import { randomUUID } from "node:crypto";
 import { link, mkdir, readdir, readFile, rename, rm, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -218,18 +219,25 @@ export async function pruneDevin(
   const digest = await sha256(t.path);
   if (meta.sha256 !== digest) return refuse("the store's copy does not match the local file (push again)", meta);
   if ((await c.remoteSha256(prefix + TRANSCRIPT)) !== digest) return refuse("the store's copy does not read back identical (push again)", meta);
-  // 保存先を読み戻す間に session が始まることがあるので、消す直前に見る
-  const live = await running();
-  if (live === null) return refuse("cannot tell whether the session is running (needs Devin's session_locks and /proc/locks)", meta);
-  if (live) return refuse("session is running", meta);
+  const busy = async () => {
+    const live = await running();
+    if (live === null) return "cannot tell whether the session is running (needs Devin's session_locks and /proc/locks)";
+    return live ? "session is running" : null;
+  };
+  const before = await busy();
+  if (before) return refuse(before, meta);
 
-  const held = `${t.path}.ccx-prune`;
+  // 名前は毎回変える: 戻せずに残した前回の分を上書きしない
+  const held = `${t.path}.ccx-prune-${randomUUID().slice(0, 8)}`;
   await rename(t.path, held);
-  if ((await sha256(held)) !== digest) {
+  // 移す前に始まった session は、移したファイルを開いたまま書ける。その lock をここで見てから hash を取る
+  // (移した後に始まった session は、このファイルを開けない)
+  const why = (await busy()) ?? ((await sha256(held)) !== digest ? "the local file changed while it was being checked (push again)" : null);
+  if (why) {
     // link は上書きしない: 移した後に Devin が新しい記録を書いていれば、そちらを残す
     const back = await link(held, t.path).then(() => true, () => false);
     if (back) await unlink(held);
-    return refuse(`the local file changed while it was being checked (push again)${back ? "" : `; kept as ${held}`}`, meta);
+    return refuse(`${why}${back ? "" : `; the file that was there is kept as ${held}`}`, meta);
   }
   await unlink(held);
   await c.record(prefix, "prune");
@@ -258,9 +266,9 @@ export async function pullDevin(
   const path = join((opts.paths ?? devinPaths()).transcripts, `${sessionId}.json`);
   const here = (await Bun.file(path).exists()) ? await sha256(path) : null;
   if (here === meta.sha256) return { status: "already-here", meta, state, ...(await applyState()), path };
-  if (here && !opts.force) {
-    throw new Error(`${path} exists with different content than the store's copy; pass --force to overwrite (the local file is kept next to it as .replaced-<time>)`);
-  }
+  const differs = () =>
+    new Error(`${path} exists with different content than the store's copy; pass --force to overwrite (the local file is kept next to it as .replaced-<time>)`);
+  if (here && !opts.force) throw differs();
 
   await mkdir(dirname(path), { recursive: true });
   const tmp = `${path}.pull-tmp`;
@@ -272,7 +280,10 @@ export async function pullDevin(
       replaced = `${path}.replaced-${Date.now()}`;
       await rename(path, replaced);
     }
-    await rename(tmp, path);
+    // rename ではなく link: 取得している間に Devin が書いたファイルを黙って置き換えない
+    await link(tmp, path).catch((e: NodeJS.ErrnoException) => {
+      throw e.code === "EEXIST" ? differs() : e;
+    });
   } finally {
     await rm(tmp, { force: true });
   }
