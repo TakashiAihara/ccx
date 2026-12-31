@@ -1,0 +1,54 @@
+import type { Database } from "bun:sqlite";
+
+import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
+
+import { TOLD } from "./db/schema.ts";
+import { derive } from "./derive.ts";
+import { excerpt, talkOf } from "./digest.ts";
+
+/** fleet.proto の Turn と Ending。1 つの session の event から、会話と止まり方を読む */
+export type Turn = { asked: string; askedAtMs: number | null; answer: string; answeredAtMs: number | null };
+export type Ending = { reason: string; reaped: boolean; atMs: number | null };
+
+/** 1 つの本文の上限。貼られたログのような長いものを画面へ丸ごと送らない */
+const TEXT_CHARS = 20_000;
+
+/**
+ * 新しいほうから limit 往復と、その後の止まり方。往復は古い順に返す。
+ *
+ * 新しい順に 1 行ずつ読んで、limit 往復がそろった所で止める。終わりの event は、最後の往復より後のものだけを数える:
+ * 前に閉じて開き直した session では、前の終わり方は今の止まり方ではない
+ */
+export function readConversation(sqlite: Database, key: { machine: string; user: string; sessionId: string }, limit: number): { turns: Turn[]; ending: Ending } {
+  const rows = sqlite
+    .prepare(`SELECT producer, received_at_ms, payload FROM events WHERE machine = ? AND os_user = ? AND session_id = ? AND ${TOLD} ORDER BY received_at_ms DESC, seq DESC`)
+    .iterate(key.machine, key.user, key.sessionId) as Iterable<{ producer: number; received_at_ms: number; payload: Uint8Array }>;
+
+  const turns: Turn[] = [];
+  const ending: Ending = { reason: "", reaped: false, atMs: null };
+  // まだ頼んだほうに出会っていない返答。同じ往復の中では、先に出会ったもの (新しいほう) が最後の返答
+  let reply: { text: string; atMs: number } | null = null;
+  let talked = false;
+  for (const r of rows) {
+    const d = derive(r.payload);
+    if (r.producer === Producer.CCX_AGENT_REAPED || d.hookEventName === "SessionEnd") {
+      if (talked) continue;
+      if (r.producer === Producer.CCX_AGENT_REAPED) ending.reaped = true;
+      else if (ending.reason === "") ending.reason = d.reason;
+      ending.atMs ??= r.received_at_ms;
+      continue;
+    }
+    const talk = talkOf(d);
+    if (!talk) continue;
+    talked = true;
+    if (talk.kind === "reply") {
+      reply ??= { text: talk.text, atMs: r.received_at_ms };
+      continue;
+    }
+    turns.push({ asked: excerpt(talk.text, TEXT_CHARS), askedAtMs: r.received_at_ms, answer: reply ? excerpt(reply.text, TEXT_CHARS) : "", answeredAtMs: reply?.atMs ?? null });
+    reply = null;
+    if (turns.length === limit) return { turns: turns.reverse(), ending };
+  }
+  if (reply) turns.push({ asked: "", askedAtMs: null, answer: excerpt(reply.text, TEXT_CHARS), answeredAtMs: reply.atMs });
+  return { turns: turns.reverse(), ending };
+}

@@ -23,6 +23,8 @@ export type Derived = {
   prompt: string;
   /** Stop の最後の返答。同じく session_digest 用 */
   lastAssistantMessage: string;
+  /** SessionEnd の理由。会話を読むとき (conversation.ts) だけが使う */
+  reason: string;
 };
 
 const EMPTY: Derived = {
@@ -33,6 +35,7 @@ const EMPTY: Derived = {
   transcriptPath: "",
   prompt: "",
   lastAssistantMessage: "",
+  reason: "",
 };
 
 /**
@@ -77,5 +80,6 @@ export function derive(payload: Uint8Array): Derived {
     transcriptPath: str(o, "transcript_path"),
     prompt: str(o, "prompt"),
     lastAssistantMessage: str(o, "last_assistant_message"),
+    reason: str(o, "reason"),
   };
 }

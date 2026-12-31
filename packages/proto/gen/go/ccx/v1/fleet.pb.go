@@ -125,6 +125,63 @@ func (Liveness) EnumDescriptor() ([]byte, []int) {
 	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{1}
 }
 
+// session を「次にどうするか」で分けたもの。どの session もちょうど 1 つに入る。
+type SessionView int32
+
+const (
+	// 分けない。
+	SessionView_SESSION_VIEW_UNSPECIFIED SessionView = 0
+	// 動いておらず (動いているか分からないものを含む)、終わりとも言われていない。
+	SessionView_SESSION_VIEW_UNSORTED SessionView = 1
+	// 動いている。
+	SessionView_SESSION_VIEW_RUNNING SessionView = 2
+	// archived の印があり、動いていない。
+	SessionView_SESSION_VIEW_DONE SessionView = 3
+)
+
+// Enum value maps for SessionView.
+var (
+	SessionView_name = map[int32]string{
+		0: "SESSION_VIEW_UNSPECIFIED",
+		1: "SESSION_VIEW_UNSORTED",
+		2: "SESSION_VIEW_RUNNING",
+		3: "SESSION_VIEW_DONE",
+	}
+	SessionView_value = map[string]int32{
+		"SESSION_VIEW_UNSPECIFIED": 0,
+		"SESSION_VIEW_UNSORTED":    1,
+		"SESSION_VIEW_RUNNING":     2,
+		"SESSION_VIEW_DONE":        3,
+	}
+)
+
+func (x SessionView) Enum() *SessionView {
+	p := new(SessionView)
+	*p = x
+	return p
+}
+
+func (x SessionView) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SessionView) Descriptor() protoreflect.EnumDescriptor {
+	return file_ccx_v1_fleet_proto_enumTypes[2].Descriptor()
+}
+
+func (SessionView) Type() protoreflect.EnumType {
+	return &file_ccx_v1_fleet_proto_enumTypes[2]
+}
+
+func (x SessionView) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SessionView.Descriptor instead.
+func (SessionView) EnumDescriptor() ([]byte, []int) {
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{2}
+}
+
 // 鍵は (user, machine, agent, session_id) の 4 つ。
 //
 // machine だけでは足りないのは、1 台に複数ユーザが居るとき、それぞれが自分の ccx-agent
@@ -658,8 +715,10 @@ type ListSessionsRequest struct {
 	// stopped_only のとき、動いているとも止まっているとも言えない (LIVENESS_UNSPECIFIED) ものも含める。
 	// ccx-agent の報告が途切れたマシンの session はこれで出る。
 	IncludeUnknown bool `protobuf:"varint,8,opt,name=include_unknown,json=includeUnknown,proto3" json:"include_unknown,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// 片付き具合で分けたうちの 1 つだけ。入れたら stopped_only と include_unknown は見ない。
+	View          SessionView `protobuf:"varint,9,opt,name=view,proto3,enum=ccx.v1.SessionView" json:"view,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListSessionsRequest) Reset() {
@@ -746,6 +805,13 @@ func (x *ListSessionsRequest) GetIncludeUnknown() bool {
 		return x.IncludeUnknown
 	}
 	return false
+}
+
+func (x *ListSessionsRequest) GetView() SessionView {
+	if x != nil {
+		return x.View
+	}
+	return SessionView_SESSION_VIEW_UNSPECIFIED
 }
 
 type ListSessionsResponse struct {
@@ -960,6 +1026,264 @@ func (x *ListEventsResponse) GetEvents() []*EventRecord {
 	return nil
 }
 
+type GetSessionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   *SessionKey            `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// 新しいほうから何往復を返すか。既定 100、上限 1000。
+	Limit         uint32 `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSessionRequest) Reset() {
+	*x = GetSessionRequest{}
+	mi := &file_ccx_v1_fleet_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSessionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSessionRequest) ProtoMessage() {}
+
+func (x *GetSessionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ccx_v1_fleet_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSessionRequest.ProtoReflect.Descriptor instead.
+func (*GetSessionRequest) Descriptor() ([]byte, []int) {
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *GetSessionRequest) GetKey() *SessionKey {
+	if x != nil {
+		return x.Key
+	}
+	return nil
+}
+
+func (x *GetSessionRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type GetSessionResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Session *Session               `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// 古い順。
+	Turns []*Turn `protobuf:"bytes,2,rep,name=turns,proto3" json:"turns,omitempty"`
+	// limit に入らず、返していない往復の数。
+	EarlierTurns  uint32  `protobuf:"varint,3,opt,name=earlier_turns,json=earlierTurns,proto3" json:"earlier_turns,omitempty"`
+	Ending        *Ending `protobuf:"bytes,4,opt,name=ending,proto3" json:"ending,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSessionResponse) Reset() {
+	*x = GetSessionResponse{}
+	mi := &file_ccx_v1_fleet_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSessionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSessionResponse) ProtoMessage() {}
+
+func (x *GetSessionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ccx_v1_fleet_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSessionResponse.ProtoReflect.Descriptor instead.
+func (*GetSessionResponse) Descriptor() ([]byte, []int) {
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *GetSessionResponse) GetSession() *Session {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+func (x *GetSessionResponse) GetTurns() []*Turn {
+	if x != nil {
+		return x.Turns
+	}
+	return nil
+}
+
+func (x *GetSessionResponse) GetEarlierTurns() uint32 {
+	if x != nil {
+		return x.EarlierTurns
+	}
+	return 0
+}
+
+func (x *GetSessionResponse) GetEnding() *Ending {
+	if x != nil {
+		return x.Ending
+	}
+	return nil
+}
+
+// 頼んだことと、次に頼むまでの最後の返答の組。hook の payload を写したもので、ツールの実行も heartbeat の往復も
+// 入らない。本文は 20000 文字までで、切ったときは末尾が「…」。
+type Turn struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 空なら、頼んだほうは center に届いていない。
+	Asked   string                 `protobuf:"bytes,1,opt,name=asked,proto3" json:"asked,omitempty"`
+	AskedAt *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=asked_at,json=askedAt,proto3" json:"asked_at,omitempty"`
+	// 空なら、返答は center に届いていない (答える前に止まった、続けて次を頼んだ)。
+	Answer        string                 `protobuf:"bytes,3,opt,name=answer,proto3" json:"answer,omitempty"`
+	AnsweredAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=answered_at,json=answeredAt,proto3" json:"answered_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Turn) Reset() {
+	*x = Turn{}
+	mi := &file_ccx_v1_fleet_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Turn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Turn) ProtoMessage() {}
+
+func (x *Turn) ProtoReflect() protoreflect.Message {
+	mi := &file_ccx_v1_fleet_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Turn.ProtoReflect.Descriptor instead.
+func (*Turn) Descriptor() ([]byte, []int) {
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *Turn) GetAsked() string {
+	if x != nil {
+		return x.Asked
+	}
+	return ""
+}
+
+func (x *Turn) GetAskedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.AskedAt
+	}
+	return nil
+}
+
+func (x *Turn) GetAnswer() string {
+	if x != nil {
+		return x.Answer
+	}
+	return ""
+}
+
+func (x *Turn) GetAnsweredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.AnsweredAt
+	}
+	return nil
+}
+
+// 最後の往復の後に、どう止まったか。何も届いていなければどの値も空で、これは「止まっていない」ではない。
+type Ending struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// SessionEnd の hook の reason をそのまま (prompt_input_exit、logout、other など)。
+	Reason string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
+	// ccx-agent が、使われないまま時間が過ぎた session として止めた (docs/design/reap.md)。
+	Reaped        bool                   `protobuf:"varint,2,opt,name=reaped,proto3" json:"reaped,omitempty"`
+	At            *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=at,proto3" json:"at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Ending) Reset() {
+	*x = Ending{}
+	mi := &file_ccx_v1_fleet_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Ending) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Ending) ProtoMessage() {}
+
+func (x *Ending) ProtoReflect() protoreflect.Message {
+	mi := &file_ccx_v1_fleet_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Ending.ProtoReflect.Descriptor instead.
+func (*Ending) Descriptor() ([]byte, []int) {
+	return file_ccx_v1_fleet_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *Ending) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *Ending) GetReaped() bool {
+	if x != nil {
+		return x.Reaped
+	}
+	return false
+}
+
+func (x *Ending) GetAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.At
+	}
+	return nil
+}
+
 var File_ccx_v1_fleet_proto protoreflect.FileDescriptor
 
 const file_ccx_v1_fleet_proto_rawDesc = "" +
@@ -1017,7 +1341,7 @@ const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\x0fhook_event_name\x18\b \x01(\tR\rhookEventName\x12\x10\n" +
 	"\x03cwd\x18\t \x01(\tR\x03cwd\x12\x18\n" +
 	"\apayload\x18\n" +
-	" \x01(\fR\apayload\"\xfb\x01\n" +
+	" \x01(\fR\apayload\"\xa4\x02\n" +
 	"\x13ListSessionsRequest\x12\x18\n" +
 	"\amachine\x18\x01 \x01(\tR\amachine\x12\x12\n" +
 	"\x04user\x18\x02 \x01(\tR\x04user\x12\x1f\n" +
@@ -1028,7 +1352,8 @@ const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\x05query\x18\x06 \x01(\tR\x05query\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\a \x01(\tR\tpageToken\x12'\n" +
-	"\x0finclude_unknown\x18\b \x01(\bR\x0eincludeUnknown\"\x8a\x01\n" +
+	"\x0finclude_unknown\x18\b \x01(\bR\x0eincludeUnknown\x12'\n" +
+	"\x04view\x18\t \x01(\x0e2\x13.ccx.v1.SessionViewR\x04view\"\x8a\x01\n" +
 	"\x14ListSessionsResponse\x12+\n" +
 	"\bsessions\x18\x01 \x03(\v2\x0f.ccx.v1.SessionR\bsessions\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x1d\n" +
@@ -1045,7 +1370,25 @@ const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\x05limit\x18\a \x01(\rR\x05limit\x12'\n" +
 	"\x0finclude_payload\x18\b \x01(\bR\x0eincludePayload\"A\n" +
 	"\x12ListEventsResponse\x12+\n" +
-	"\x06events\x18\x01 \x03(\v2\x13.ccx.v1.EventRecordR\x06events*Y\n" +
+	"\x06events\x18\x01 \x03(\v2\x13.ccx.v1.EventRecordR\x06events\"O\n" +
+	"\x11GetSessionRequest\x12$\n" +
+	"\x03key\x18\x01 \x01(\v2\x12.ccx.v1.SessionKeyR\x03key\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\rR\x05limit\"\xb0\x01\n" +
+	"\x12GetSessionResponse\x12)\n" +
+	"\asession\x18\x01 \x01(\v2\x0f.ccx.v1.SessionR\asession\x12\"\n" +
+	"\x05turns\x18\x02 \x03(\v2\f.ccx.v1.TurnR\x05turns\x12#\n" +
+	"\rearlier_turns\x18\x03 \x01(\rR\fearlierTurns\x12&\n" +
+	"\x06ending\x18\x04 \x01(\v2\x0e.ccx.v1.EndingR\x06ending\"\xa8\x01\n" +
+	"\x04Turn\x12\x14\n" +
+	"\x05asked\x18\x01 \x01(\tR\x05asked\x125\n" +
+	"\basked_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aaskedAt\x12\x16\n" +
+	"\x06answer\x18\x03 \x01(\tR\x06answer\x12;\n" +
+	"\vanswered_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"answeredAt\"d\n" +
+	"\x06Ending\x12\x16\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x16\n" +
+	"\x06reaped\x18\x02 \x01(\bR\x06reaped\x12*\n" +
+	"\x02at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x02at*Y\n" +
 	"\tAgentKind\x12\x1a\n" +
 	"\x16AGENT_KIND_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16AGENT_KIND_CLAUDE_CODE\x10\x01\x12\x14\n" +
@@ -1053,11 +1396,18 @@ const file_ccx_v1_fleet_proto_rawDesc = "" +
 	"\bLiveness\x12\x18\n" +
 	"\x14LIVENESS_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10LIVENESS_RUNNING\x10\x01\x12\x14\n" +
-	"\x10LIVENESS_STOPPED\x10\x022\x9e\x01\n" +
+	"\x10LIVENESS_STOPPED\x10\x02*w\n" +
+	"\vSessionView\x12\x1c\n" +
+	"\x18SESSION_VIEW_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15SESSION_VIEW_UNSORTED\x10\x01\x12\x18\n" +
+	"\x14SESSION_VIEW_RUNNING\x10\x02\x12\x15\n" +
+	"\x11SESSION_VIEW_DONE\x10\x032\xe3\x01\n" +
 	"\fFleetService\x12I\n" +
 	"\fListSessions\x12\x1b.ccx.v1.ListSessionsRequest\x1a\x1c.ccx.v1.ListSessionsResponse\x12C\n" +
 	"\n" +
-	"ListEvents\x12\x19.ccx.v1.ListEventsRequest\x1a\x1a.ccx.v1.ListEventsResponseB\x92\x01\n" +
+	"ListEvents\x12\x19.ccx.v1.ListEventsRequest\x1a\x1a.ccx.v1.ListEventsResponse\x12C\n" +
+	"\n" +
+	"GetSession\x12\x19.ccx.v1.GetSessionRequest\x1a\x1a.ccx.v1.GetSessionResponseB\x92\x01\n" +
 	"\n" +
 	"com.ccx.v1B\n" +
 	"FleetProtoP\x01Z?github.com/TakashiAihara/ccx/packages/proto/gen/go/ccx/v1;ccxv1\xa2\x02\x03CXX\xaa\x02\x06Ccx.V1\xca\x02\x06Ccx\\V1\xe2\x02\x12Ccx\\V1\\GPBMetadata\xea\x02\aCcx::V1b\x06proto3"
@@ -1074,50 +1424,65 @@ func file_ccx_v1_fleet_proto_rawDescGZIP() []byte {
 	return file_ccx_v1_fleet_proto_rawDescData
 }
 
-var file_ccx_v1_fleet_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_ccx_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_ccx_v1_fleet_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_ccx_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_ccx_v1_fleet_proto_goTypes = []any{
 	(AgentKind)(0),                // 0: ccx.v1.AgentKind
 	(Liveness)(0),                 // 1: ccx.v1.Liveness
-	(*SessionKey)(nil),            // 2: ccx.v1.SessionKey
-	(*Session)(nil),               // 3: ccx.v1.Session
-	(*SessionDigest)(nil),         // 4: ccx.v1.SessionDigest
-	(*SessionState)(nil),          // 5: ccx.v1.SessionState
-	(*EventRecord)(nil),           // 6: ccx.v1.EventRecord
-	(*ListSessionsRequest)(nil),   // 7: ccx.v1.ListSessionsRequest
-	(*ListSessionsResponse)(nil),  // 8: ccx.v1.ListSessionsResponse
-	(*ListEventsRequest)(nil),     // 9: ccx.v1.ListEventsRequest
-	(*ListEventsResponse)(nil),    // 10: ccx.v1.ListEventsResponse
-	nil,                           // 11: ccx.v1.SessionState.MetadataEntry
-	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
-	(Producer)(0),                 // 13: ccx.v1.Producer
+	(SessionView)(0),              // 2: ccx.v1.SessionView
+	(*SessionKey)(nil),            // 3: ccx.v1.SessionKey
+	(*Session)(nil),               // 4: ccx.v1.Session
+	(*SessionDigest)(nil),         // 5: ccx.v1.SessionDigest
+	(*SessionState)(nil),          // 6: ccx.v1.SessionState
+	(*EventRecord)(nil),           // 7: ccx.v1.EventRecord
+	(*ListSessionsRequest)(nil),   // 8: ccx.v1.ListSessionsRequest
+	(*ListSessionsResponse)(nil),  // 9: ccx.v1.ListSessionsResponse
+	(*ListEventsRequest)(nil),     // 10: ccx.v1.ListEventsRequest
+	(*ListEventsResponse)(nil),    // 11: ccx.v1.ListEventsResponse
+	(*GetSessionRequest)(nil),     // 12: ccx.v1.GetSessionRequest
+	(*GetSessionResponse)(nil),    // 13: ccx.v1.GetSessionResponse
+	(*Turn)(nil),                  // 14: ccx.v1.Turn
+	(*Ending)(nil),                // 15: ccx.v1.Ending
+	nil,                           // 16: ccx.v1.SessionState.MetadataEntry
+	(*timestamppb.Timestamp)(nil), // 17: google.protobuf.Timestamp
+	(Producer)(0),                 // 18: ccx.v1.Producer
 }
 var file_ccx_v1_fleet_proto_depIdxs = []int32{
 	0,  // 0: ccx.v1.SessionKey.agent:type_name -> ccx.v1.AgentKind
-	2,  // 1: ccx.v1.Session.key:type_name -> ccx.v1.SessionKey
-	12, // 2: ccx.v1.Session.first_seen:type_name -> google.protobuf.Timestamp
-	12, // 3: ccx.v1.Session.last_seen:type_name -> google.protobuf.Timestamp
-	12, // 4: ccx.v1.Session.ended_at:type_name -> google.protobuf.Timestamp
-	5,  // 5: ccx.v1.Session.state:type_name -> ccx.v1.SessionState
+	3,  // 1: ccx.v1.Session.key:type_name -> ccx.v1.SessionKey
+	17, // 2: ccx.v1.Session.first_seen:type_name -> google.protobuf.Timestamp
+	17, // 3: ccx.v1.Session.last_seen:type_name -> google.protobuf.Timestamp
+	17, // 4: ccx.v1.Session.ended_at:type_name -> google.protobuf.Timestamp
+	6,  // 5: ccx.v1.Session.state:type_name -> ccx.v1.SessionState
 	1,  // 6: ccx.v1.Session.liveness:type_name -> ccx.v1.Liveness
-	4,  // 7: ccx.v1.Session.digest:type_name -> ccx.v1.SessionDigest
-	12, // 8: ccx.v1.SessionDigest.last_talked:type_name -> google.protobuf.Timestamp
-	11, // 9: ccx.v1.SessionState.metadata:type_name -> ccx.v1.SessionState.MetadataEntry
-	12, // 10: ccx.v1.EventRecord.received_at:type_name -> google.protobuf.Timestamp
-	13, // 11: ccx.v1.EventRecord.producer:type_name -> ccx.v1.Producer
-	3,  // 12: ccx.v1.ListSessionsResponse.sessions:type_name -> ccx.v1.Session
-	12, // 13: ccx.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
-	12, // 14: ccx.v1.ListEventsRequest.until:type_name -> google.protobuf.Timestamp
-	6,  // 15: ccx.v1.ListEventsResponse.events:type_name -> ccx.v1.EventRecord
-	7,  // 16: ccx.v1.FleetService.ListSessions:input_type -> ccx.v1.ListSessionsRequest
-	9,  // 17: ccx.v1.FleetService.ListEvents:input_type -> ccx.v1.ListEventsRequest
-	8,  // 18: ccx.v1.FleetService.ListSessions:output_type -> ccx.v1.ListSessionsResponse
-	10, // 19: ccx.v1.FleetService.ListEvents:output_type -> ccx.v1.ListEventsResponse
-	18, // [18:20] is the sub-list for method output_type
-	16, // [16:18] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	5,  // 7: ccx.v1.Session.digest:type_name -> ccx.v1.SessionDigest
+	17, // 8: ccx.v1.SessionDigest.last_talked:type_name -> google.protobuf.Timestamp
+	16, // 9: ccx.v1.SessionState.metadata:type_name -> ccx.v1.SessionState.MetadataEntry
+	17, // 10: ccx.v1.EventRecord.received_at:type_name -> google.protobuf.Timestamp
+	18, // 11: ccx.v1.EventRecord.producer:type_name -> ccx.v1.Producer
+	2,  // 12: ccx.v1.ListSessionsRequest.view:type_name -> ccx.v1.SessionView
+	4,  // 13: ccx.v1.ListSessionsResponse.sessions:type_name -> ccx.v1.Session
+	17, // 14: ccx.v1.ListEventsRequest.since:type_name -> google.protobuf.Timestamp
+	17, // 15: ccx.v1.ListEventsRequest.until:type_name -> google.protobuf.Timestamp
+	7,  // 16: ccx.v1.ListEventsResponse.events:type_name -> ccx.v1.EventRecord
+	3,  // 17: ccx.v1.GetSessionRequest.key:type_name -> ccx.v1.SessionKey
+	4,  // 18: ccx.v1.GetSessionResponse.session:type_name -> ccx.v1.Session
+	14, // 19: ccx.v1.GetSessionResponse.turns:type_name -> ccx.v1.Turn
+	15, // 20: ccx.v1.GetSessionResponse.ending:type_name -> ccx.v1.Ending
+	17, // 21: ccx.v1.Turn.asked_at:type_name -> google.protobuf.Timestamp
+	17, // 22: ccx.v1.Turn.answered_at:type_name -> google.protobuf.Timestamp
+	17, // 23: ccx.v1.Ending.at:type_name -> google.protobuf.Timestamp
+	8,  // 24: ccx.v1.FleetService.ListSessions:input_type -> ccx.v1.ListSessionsRequest
+	10, // 25: ccx.v1.FleetService.ListEvents:input_type -> ccx.v1.ListEventsRequest
+	12, // 26: ccx.v1.FleetService.GetSession:input_type -> ccx.v1.GetSessionRequest
+	9,  // 27: ccx.v1.FleetService.ListSessions:output_type -> ccx.v1.ListSessionsResponse
+	11, // 28: ccx.v1.FleetService.ListEvents:output_type -> ccx.v1.ListEventsResponse
+	13, // 29: ccx.v1.FleetService.GetSession:output_type -> ccx.v1.GetSessionResponse
+	27, // [27:30] is the sub-list for method output_type
+	24, // [24:27] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_ccx_v1_fleet_proto_init() }
@@ -1131,8 +1496,8 @@ func file_ccx_v1_fleet_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ccx_v1_fleet_proto_rawDesc), len(file_ccx_v1_fleet_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   10,
+			NumEnums:      3,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

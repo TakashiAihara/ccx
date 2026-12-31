@@ -66,6 +66,7 @@ Connect (`ConnectRPC + Buf + Hono`)。契約は `packages/proto/ccx/v1/`。
 | `IngestService/Ingest` | (ccx-agent が書く側) |
 | `FleetService/ListSessions` | 今フリートに何が居るか |
 | `FleetService/ListEvents` | session X は何をしたか / machine Y で T 以降に何が起きたか |
+| `FleetService/GetSession` | session X で何を頼み、何が返ってきて、どう止まったか |
 
 Connect とは別に、S3 互換の object API を同じポートで出す (下の「object API」)。
 

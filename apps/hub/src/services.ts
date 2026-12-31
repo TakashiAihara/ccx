@@ -3,7 +3,8 @@ import { Code, ConnectError, type ServiceImpl } from "@connectrpc/connect";
 
 import type { Db } from "./db/open.ts";
 import { IngestService } from "@ccx/proto/ccx/v1/ingest_pb.ts";
-import { FleetService, Liveness } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { FleetService, Liveness, SessionView, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { readConversation } from "./conversation.ts";
 import { agentKindOf } from "./digest.ts";
 import { countSessions, ingest, listEvents, listSessions, UnreadableRunningList, type IncomingEvent, type ListSessionsFilter, type SessionCursor, type SessionRow } from "./store.ts";
 
@@ -43,6 +44,46 @@ function toLiveness(l: SessionRow["liveness"]): Liveness {
   if (l === "stopped") return Liveness.STOPPED;
   return Liveness.UNSPECIFIED;
 }
+
+const VIEW = {
+  [SessionView.UNSPECIFIED]: undefined,
+  [SessionView.UNSORTED]: "unsorted",
+  [SessionView.RUNNING]: "running",
+  [SessionView.DONE]: "done",
+} as const satisfies Record<SessionView, ListSessionsFilter["view"]>;
+
+function toView(v: SessionView): ListSessionsFilter["view"] {
+  // 知らない値を「絞らない」と読むと、新しい画面が古い center に聞いたとき、どのタブにも全部が並ぶ
+  if (!(v in VIEW)) throw new ConnectError(`view is not one this center knows: ${v}`, Code.InvalidArgument);
+  return VIEW[v];
+}
+
+function toSession(s: SessionRow): Session {
+  return {
+    $typeName: "ccx.v1.Session",
+    key: { $typeName: "ccx.v1.SessionKey", machine: s.machine, user: s.user, sessionId: s.sessionId, agent: agentKindOf(s.sessionId) },
+    firstSeen: timestampFromMs(s.firstSeenMs),
+    lastSeen: timestampFromMs(s.lastSeenMs),
+    endedAt: s.endedAtMs === null ? undefined : timestampFromMs(s.endedAtMs),
+    cwd: s.cwd,
+    transcriptPath: s.transcriptPath,
+    eventCount: BigInt(s.eventCount),
+    lastHook: s.lastHook,
+    state: s.state ? { $typeName: "ccx.v1.SessionState", ...s.state } : undefined,
+    liveness: toLiveness(s.liveness),
+    digest: s.digest
+      ? {
+          $typeName: "ccx.v1.SessionDigest",
+          firstPrompt: s.digest.firstPrompt,
+          lastReply: s.digest.lastReply,
+          turns: s.digest.turns,
+          lastTalked: timestampFromMs(s.digest.lastTalkedMs),
+        }
+      : undefined,
+  };
+}
+
+const at = (ms: number | null) => (ms === null ? undefined : timestampFromMs(ms));
 
 export function ingestImpl(db: Db, now: () => number = Date.now): ServiceImpl<typeof IngestService> {
   return {
@@ -96,7 +137,8 @@ export function fleetImpl(db: Db, now: () => number = Date.now): ServiceImpl<typ
         activeOnly: req.activeOnly,
         limit,
         nowMs: now(),
-        stoppedOnly: req.stoppedOnly,
+        view: toView(req.view),
+        stoppedOnly: req.view === SessionView.UNSPECIFIED && req.stoppedOnly,
         includeUnknown: req.includeUnknown,
         query: req.query,
         after: req.pageToken ? readPageToken(req.pageToken) : undefined,
@@ -108,34 +150,22 @@ export function fleetImpl(db: Db, now: () => number = Date.now): ServiceImpl<typ
       return {
         nextPageToken: read.length > limit ? pageToken(rows[limit - 1]!) : "",
         totalSize: countSessions(db, filter),
-        sessions: rows.map((s) => ({
-          $typeName: "ccx.v1.Session" as const,
-          key: {
-            $typeName: "ccx.v1.SessionKey" as const,
-            machine: s.machine,
-            user: s.user,
-            sessionId: s.sessionId,
-            agent: agentKindOf(s.sessionId),
-          },
-          firstSeen: timestampFromMs(s.firstSeenMs),
-          lastSeen: timestampFromMs(s.lastSeenMs),
-          endedAt: s.endedAtMs === null ? undefined : timestampFromMs(s.endedAtMs),
-          cwd: s.cwd,
-          transcriptPath: s.transcriptPath,
-          eventCount: BigInt(s.eventCount),
-          lastHook: s.lastHook,
-          state: s.state ? { $typeName: "ccx.v1.SessionState" as const, ...s.state } : undefined,
-          liveness: toLiveness(s.liveness),
-          digest: s.digest
-            ? {
-                $typeName: "ccx.v1.SessionDigest" as const,
-                firstPrompt: s.digest.firstPrompt,
-                lastReply: s.digest.lastReply,
-                turns: s.digest.turns,
-                lastTalked: timestampFromMs(s.digest.lastTalkedMs),
-              }
-            : undefined,
-        })),
+        sessions: rows.map(toSession),
+      };
+    },
+
+    getSession(req) {
+      const key = req.key;
+      if (!key?.machine || !key.user || !key.sessionId) throw new ConnectError("key.machine, key.user and key.session_id are required", Code.InvalidArgument);
+      const s = listSessions(db, { machine: key.machine, user: key.user, sessionId: key.sessionId, limit: 1, nowMs: now() })[0];
+      if (!s) throw new ConnectError(`no session ${key.sessionId} on ${key.machine} (${key.user})`, Code.NotFound);
+      const { turns, ending } = readConversation(db.$client, s, clampLimit(req.limit));
+      const asked = turns.filter((t) => t.askedAtMs !== null).length;
+      return {
+        session: toSession(s),
+        turns: turns.map((t) => ({ $typeName: "ccx.v1.Turn" as const, asked: t.asked, askedAt: at(t.askedAtMs), answer: t.answer, answeredAt: at(t.answeredAtMs) })),
+        earlierTurns: Math.max(0, (s.digest?.turns ?? 0) - asked),
+        ending: { $typeName: "ccx.v1.Ending" as const, reason: ending.reason, reaped: ending.reaped, at: at(ending.atMs) },
       };
     },
 

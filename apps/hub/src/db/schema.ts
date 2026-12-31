@@ -175,6 +175,12 @@ export const markRequests = sqliteTable(
 );
 
 /**
+ * session の中身を語る event: 頼んだこと、返答、終わり方 (conversation.ts)。部分 index と問い合わせの両方がこの文字列を使う
+ * (SQLite は、条件が index の WHERE と同じ形のときだけその index を選ぶ)
+ */
+export const TOLD = `(hook_event_name IN ('UserPromptSubmit', 'Stop', 'SessionEnd') OR producer = ${Producer.CCX_AGENT_REAPED})`;
+
+/**
  * スキーマの DDL。drizzle-kit の migration ファイルを使わないのは、どれも CREATE ... IF NOT EXISTS で
  * center が起動時に自分で用意できる範囲だから。既存の表に列を足す変更が要るようになったらそのとき入れる
  * (agent_endpoints を agent_running の列にしなかったのはこのため)。
@@ -204,6 +210,8 @@ export const ddl = [
   // session_state を作るときに宣言状態の event だけを引く (state.ts)。これが無いと events を全部読む。宣言状態の行だけを持つ
   // 部分 index にして、hook の event を数える他の計画に選ばれないようにする (#340)。部分 index は問い合わせの側にも同じ
   // リテラルが要るので、state.ts は producer を埋め込みで書く
+  // 1 つの session の会話を読むとき、間にあるツールの event (payload が数十 KB) を読まずに済ませる
+  sql.raw(`CREATE INDEX IF NOT EXISTS events_told_idx ON events (machine, os_user, session_id, received_at_ms, seq) WHERE ${TOLD}`),
   sql`DROP INDEX IF EXISTS events_producer_session_idx`,
   sql.raw(`CREATE INDEX IF NOT EXISTS events_state_session_idx ON events (machine, os_user, session_id) WHERE producer = ${Producer.CCX_SESSION_STATE}`),
   sql`

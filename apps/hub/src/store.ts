@@ -250,6 +250,9 @@ export type ListSessionsFilter = {
   stoppedOnly?: boolean;
   /** stoppedOnly のとき、動いているか分からない (unknown) ものも返す */
   includeUnknown?: boolean;
+  /** 片付き具合で分けたうちの 1 つ (fleet.proto の SessionView) */
+  view?: SessionView;
+  sessionId?: string;
   /** 空白で区切った語を全部含むものだけを返す (SEARCHED) */
   query?: string;
   /** この session より後ろだけを返す。直前の応答の最後の行 */
@@ -287,6 +290,15 @@ const SEARCHED = sql`lower(
   coalesce(st.label, '') || char(10) || coalesce(st.task, '') || char(10) || coalesce(d.first_prompt, '') || char(10) || coalesce(d.last_reply, '')
   || char(10) || s.cwd || char(10) || s.machine || char(10) || s.os_user || char(10) || s.session_id)`;
 
+export type SessionView = "unsorted" | "running" | "done";
+
+/** どの session もちょうど 1 つに当たる */
+const VIEWS: Record<SessionView, SQL> = {
+  unsorted: sql`l.session_id IS NULL AND coalesce(st.archived, 0) = 0`,
+  running: sql`l.session_id IS NOT NULL`,
+  done: sql`l.session_id IS NULL AND st.archived = 1`,
+};
+
 /** ccx.v1.AgentKind の値を全部。session_digest の鍵は agent を含むので、名指ししないと索引を session_id まで使えない。
  * 種類は id から決まる (digest.ts の agentKindOf) ので、1 つの session に当たる行は 1 つ。その決め方を変えるときは、目印を消して
  * 写しを作り直す。残った古い種類の行があると、同じ session が 2 度並ぶ */
@@ -319,6 +331,8 @@ function sessionsFrom(f: ListSessionsFilter): { live: SQL; from: SQL; where: SQL
   const where: SQL[] = [sql`1`];
   if (f.machine) where.push(sql`s.machine = ${f.machine}`);
   if (f.user) where.push(sql`s.os_user = ${f.user}`);
+  if (f.sessionId) where.push(sql`s.session_id = ${f.sessionId}`);
+  if (f.view) where.push(VIEWS[f.view]);
   if (f.activeOnly) where.push(sql`s.ended_at_ms IS NULL`);
   if (f.stoppedOnly) {
     where.push(sql`l.session_id IS NULL AND coalesce(st.archived, 0) = 0`);

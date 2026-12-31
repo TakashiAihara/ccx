@@ -1,0 +1,169 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import { createConnectTransport } from "@connectrpc/connect-node";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { AgentKind, FleetService, SessionView } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
+
+import { readConversation } from "./conversation.ts";
+import { openDb, type Db } from "./db/open.ts";
+import { TOLD } from "./db/schema.ts";
+import { ObjectStore } from "./objects.ts";
+import { createApp } from "./server.ts";
+import { ingest, type IncomingEvent } from "./store.ts";
+
+const NOW = 10_000_000;
+const ID = "11111111-2222-3333-4444-555555555555";
+const KEY = { machine: "m1", user: "dev", sessionId: ID };
+let db: Db;
+let dir: string;
+let server: ReturnType<typeof Bun.serve>;
+let n = 0;
+
+beforeEach(async () => {
+  db = openDb(":memory:");
+  dir = await mkdtemp(join(tmpdir(), "ccx-conversation-"));
+  server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: createApp(db, new ObjectStore(dir), { now: () => NOW }).fetch });
+});
+afterEach(async () => {
+  void server.stop(true);
+  db.$client.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+const client = () => createClient(FleetService, createConnectTransport({ httpVersion: "1.1", baseUrl: `http://127.0.0.1:${server.port}` }));
+const code = (p: Promise<unknown>) => p.then(() => "ok", (e) => ConnectError.from(e).code);
+
+function put(at: number, payload: Record<string, unknown>, over: Partial<IncomingEvent> = {}): void {
+  n += 1;
+  const body = new TextEncoder().encode(JSON.stringify({ session_id: ID, ...payload }));
+  ingest(db, [{ eventId: `c${n}`, machine: "m1", user: "dev", seq: n, receivedAtMs: at, producer: Producer.CLAUDE_CODE_HOOK, payload: body, ...over }], NOW);
+}
+const ask = (at: number, prompt: string, over?: Partial<IncomingEvent>) => put(at, { hook_event_name: "UserPromptSubmit", prompt }, over);
+const answer = (at: number, text: string, over?: Partial<IncomingEvent>) => put(at, { hook_event_name: "Stop", last_assistant_message: text }, over);
+const end = (at: number, reason: string) => put(at, { hook_event_name: "SessionEnd", reason });
+const reap = (at: number) => put(at, { reaped: { reason: "expired" } }, { producer: Producer.CCX_AGENT_REAPED });
+const running = (ids: string[], at = NOW) => put(at, { session_ids: ids }, { producer: Producer.CCX_AGENT_RUNNING });
+
+const pairs = (limit = 100) => readConversation(db.$client, KEY, limit).turns.map((t) => [t.asked, t.askedAtMs, t.answer, t.answeredAtMs]);
+const ending = () => readConversation(db.$client, KEY, 100).ending;
+
+test("a turn is what was asked with the last answer before the next ask, oldest first", () => {
+  ask(10, "first");
+  put(11, { hook_event_name: "PreToolUse", tool_name: "Bash" });
+  answer(12, "half way");
+  answer(14, "done");
+  ask(20, "interrupted");
+  ask(30, "second");
+  answer(31, "ok");
+  expect(pairs()).toEqual([
+    ["first", 10, "done", 14],
+    ["interrupted", 20, "", null],
+    ["second", 30, "ok", 31],
+  ]);
+});
+
+test("the order is that of the clock, not of arrival", () => {
+  answer(31, "b");
+  ask(10, "one");
+  ask(30, "two");
+  answer(11, "a");
+  expect(pairs()).toEqual([["one", 10, "a", 11], ["two", 30, "b", 31]]);
+});
+
+test("an answer whose ask did not reach the center is kept", () => {
+  answer(5, "from before");
+  ask(10, "x");
+  expect(pairs()).toEqual([["", null, "from before", 5], ["x", 10, "", null]]);
+});
+
+test("heartbeats are not turns, and the text keeps its line breaks", () => {
+  ask(10, "a\n  b");
+  ask(20, '<channel source="ccx" kind="heartbeat">\nheartbeat\n</channel>');
+  answer(21, ".");
+  expect(pairs()).toEqual([["a\n  b", 10, "", null]]);
+});
+
+test("another session, user or machine does not mix in", () => {
+  ask(10, "mine");
+  ask(11, "other user", { user: "x" });
+  ask(12, "other machine", { machine: "m2" });
+  put(13, { session_id: "s2", hook_event_name: "UserPromptSubmit", prompt: "other session" });
+  expect(pairs()).toEqual([["mine", 10, "", null]]);
+});
+
+test("a very long text is cut, and says so", () => {
+  ask(10, "x".repeat(20_001));
+  expect(pairs()[0]![0]).toBe(`${"x".repeat(20_000)}…`);
+});
+
+test("the ending is what came after the last turn", () => {
+  ask(10, "a");
+  expect(ending()).toEqual({ reason: "", reaped: false, atMs: null });
+  end(20, "logout");
+  expect(ending()).toEqual({ reason: "logout", reaped: false, atMs: 20 });
+  // opened again and talked in: how it ended before is not how it stopped now
+  ask(30, "b");
+  expect(ending()).toEqual({ reason: "", reaped: false, atMs: null });
+  // SIGTERM runs the SessionEnd hook too, so a reclaim comes with a reason that says nothing
+  end(40, "other");
+  reap(41);
+  expect(ending()).toEqual({ reason: "other", reaped: true, atMs: 41 });
+  // opened and closed without a word: the newest close counts
+  end(50, "prompt_input_exit");
+  expect(ending().reason).toBe("prompt_input_exit");
+});
+
+test("reading a session goes through the index that holds only what was told", () => {
+  const plan = db.$client
+    .query(`EXPLAIN QUERY PLAN SELECT producer, received_at_ms, payload FROM events WHERE machine = ? AND os_user = ? AND session_id = ? AND ${TOLD} ORDER BY received_at_ms DESC, seq DESC`)
+    .all("m1", "dev", ID) as { detail: string }[];
+  expect(plan.map((p) => p.detail)).toEqual([expect.stringContaining("events_told_idx (machine=? AND os_user=? AND session_id=?)")]);
+});
+
+test("GetSession returns the session, its newest turns and how many came before", async () => {
+  for (let i = 1; i <= 5; i++) {
+    ask(i * 10, `q${i}`);
+    answer(i * 10 + 1, `a${i}`);
+  }
+  end(60, "logout");
+  const res = await client().getSession({ key: KEY, limit: 2 });
+  expect(res.session?.key).toMatchObject({ machine: "m1", user: "dev", sessionId: ID, agent: AgentKind.CLAUDE_CODE });
+  expect(res.turns.map((t) => [t.asked, t.answer])).toEqual([["q4", "a4"], ["q5", "a5"]]);
+  expect(res.earlierTurns).toBe(3);
+  expect(res.ending).toMatchObject({ reason: "logout", reaped: false });
+  expect((await client().getSession({ key: KEY })).earlierTurns).toBe(0);
+});
+
+test("GetSession refuses a key that is not whole, and a session the center never saw", async () => {
+  ask(10, "a");
+  expect(await code(client().getSession({}))).toBe(Code.InvalidArgument);
+  expect(await code(client().getSession({ key: { ...KEY, user: "" } }))).toBe(Code.InvalidArgument);
+  expect(await code(client().getSession({ key: { ...KEY, machine: "m2" } }))).toBe(Code.NotFound);
+});
+
+test("every session is in exactly one view", async () => {
+  const mark = (id: string, archived: boolean) =>
+    put(50, { session_id: id, state: { archived, label: "", task: "", role: "", metadata: {} }, rev: 1 }, { producer: Producer.CCX_SESSION_STATE });
+  for (const id of ["open", "done", "undone", "live", "live-done"]) put(10, { session_id: id, hook_event_name: "SessionStart" });
+  put(10, { session_id: "away", hook_event_name: "SessionStart" }, { machine: "m2" });
+  mark("done", true);
+  mark("undone", false);
+  mark("live-done", true);
+  running(["live", "live-done"]);
+  const view = async (v: SessionView) => {
+    const res = await client().listSessions({ view: v });
+    expect(res.totalSize).toBe(res.sessions.length);
+    return res.sessions.map((s) => s.key!.sessionId).sort();
+  };
+  expect(await view(SessionView.UNSORTED)).toEqual(["away", "open", "undone"]);
+  expect(await view(SessionView.RUNNING)).toEqual(["live", "live-done"]);
+  expect(await view(SessionView.DONE)).toEqual(["done"]);
+  expect(await view(SessionView.UNSPECIFIED)).toHaveLength(6);
+  // the other two filters say nothing next to a view
+  expect((await client().listSessions({ view: SessionView.DONE, stoppedOnly: true })).totalSize).toBe(1);
+  expect(await code(client().listSessions({ view: 99 as SessionView }))).toBe(Code.InvalidArgument);
+});
