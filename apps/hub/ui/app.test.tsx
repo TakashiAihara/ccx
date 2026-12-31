@@ -519,6 +519,22 @@ test("putting many back knows of a request put elsewhere since the page last rea
   expect(await asked()).toEqual(["1 ARCHIVED true", "1 LATER true"]);
 });
 
+test("putting many back also undoes a mark the agent is setting while another waits behind it", async () => {
+  session(uuid(1), { label: "s1" });
+  mark(uuid(1), false, "s1", {}, "");
+  running();
+  const key = { machine: "m1", user: "dev", sessionId: uuid(1) };
+  await open("#/later");
+  await until("the row", () => rows().length === 1);
+  await rpc("RequestMark", { key, mark: "SESSION_MARK_ARCHIVED" });
+  await rpc("ClaimMark", { machine: "m1", user: "dev" });
+  await rpc("RequestMark", { key, mark: "SESSION_MARK_LATER" });
+  await click(all());
+  await click(button("まとめて未整理に戻す"));
+  await until("nothing picked", () => pickedNames().length === 0);
+  expect(await asked()).toEqual(["1 ARCHIVED false", "1 ARCHIVED true", "1 LATER false", "1 LATER true"]);
+});
+
 test("a mark that failed, or that the center refused, says why on its row and can be asked for again", async () => {
   session(uuid(1), { label: "alpha" });
   running();
