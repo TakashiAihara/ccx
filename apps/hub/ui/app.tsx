@@ -2,7 +2,7 @@ import { TransportProvider } from "@connectrpc/connect-query";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { isTransient, isUnauthorized, RequestsProvider, token, transport, useMarkMany, useRequests } from "./center.tsx";
+import { isTransient, isUnauthorized, RequestsProvider, token, transport, useMarkMany, useNames, useRequests } from "./center.tsx";
 import { Detail } from "./detail.tsx";
 import { idOf } from "./format.ts";
 import { List, TABS, useCount, type Tab } from "./list.tsx";
@@ -201,7 +201,7 @@ function RecentStrip() {
 
 function RecentRow({ r }: { r: Recent }) {
   const m = useMarkMany();
-  const { names } = useRequests();
+  const names = useNames();
   const [key] = r.keys;
   const { undo } = r;
   const failed = m.data?.[0];
