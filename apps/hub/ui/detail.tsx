@@ -54,10 +54,12 @@ function Body({ data, more, reading }: { data: GetSessionResponse; more?: () => 
           {data.earlierTurns > 0 && (
             <p className="quiet">
               この前に {data.earlierTurns} 往復あります。
-              {more && (
+              {more ? (
                 <button type="button" disabled={reading} onClick={more}>
                   前の往復も読む
                 </button>
+              ) : (
+                `この画面で読めるのは、新しいほうから ${MAX_LIMIT} 往復までです。`
               )}
             </p>
           )}

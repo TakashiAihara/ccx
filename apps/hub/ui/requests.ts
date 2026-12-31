@@ -102,9 +102,11 @@ export function standingOf(s: Session, latest: Latest | undefined): Standing {
   const pending = mark && !mark.finishedAt ? mark : undefined;
   const undo = pending && asIs(pending);
   const waiting = Boolean(pending && undo && !(pending.mark === undo.mark && pending.off === undo.off && pending.note === (undo.note ?? "")));
+  // 待っている依頼の具合が先。終わった依頼の結果は、いま開けない理由があるならそちらに譲る
+  const opening = open && openPending(open);
   return {
-    note: markLast ? markNote(spoken) : open ? openNote(open) : refusal,
-    canOpen: refusal === "" && s.view !== SessionView.DONE && !(open && openPending(open)),
+    note: markLast ? markNote(spoken) : opening ? openNote(open) : refusal || (open ? openNote(open) : ""),
+    canOpen: refusal === "" && s.view !== SessionView.DONE && !opening,
     marks: waiting ? [undo!] : MARKS[s.view],
     waiting,
   };
