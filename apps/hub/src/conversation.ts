@@ -28,22 +28,26 @@ export function readConversation(sqlite: Database, key: { machine: string; user:
   const ending: Ending = { reason: "", reaped: false, atMs: null };
   // まだ頼んだほうに出会っていない返答。同じ往復の中では、先に出会ったもの (新しいほう) が最後の返答
   let reply: { text: string; atMs: number } | null = null;
-  // 止まり方を読み終えたか。回収の記録はプロセスが消えた後に付くので、新しい順では SessionEnd がその停止の最後に来る。
-  // それより古いものは、前に止まったときのもの
+  // 止まり方を読み終えたか。会話か SessionStart (開き直したときも来る) より古いものは、前に止まったときのもの。その間に
+  // ある SessionEnd と回収の記録は同じ停止のことで、順は決まっていない: 回収は signal を送ってすぐ記録され、SessionEnd の
+  // hook はその後に走る。SessionStart が届いていないこともあるので、2 つめの SessionEnd でも区切る
   let stopped = false;
+  let ended = false;
   for (const r of rows) {
     const d = derive(r.payload);
     const reaped = r.producer === Producer.CCX_AGENT_REAPED;
     if (reaped || d.hookEventName === "SessionEnd") {
+      if (!reaped && ended) stopped = true;
       if (stopped) continue;
       if (reaped) ending.reaped = true;
       else {
         ending.reason = d.reason;
-        stopped = true;
+        ended = true;
       }
       ending.atMs ??= r.received_at_ms;
       continue;
     }
+    if (d.hookEventName === "SessionStart") stopped = true;
     const talk = talkOf(d);
     if (!talk) continue;
     stopped = true;
