@@ -45,7 +45,7 @@ function openNote(r: ResumeRequest): string {
 
 function markNote(m: MarkRequest): string {
   const later = m.mark === SessionMark.LATER;
-  if (!m.finishedAt) return `${m.off ? "未整理に戻す" : later ? "「あとで」に入れる" : "終わりにする"}依頼が、${m.key?.machine} の ccx-agent を待っています`;
+  if (!m.finishedAt) return `${m.off ? "未整理に戻す" : later ? "「あとで」に入れる" : "終わりにする"}依頼${m.claimedAt ? `を、${m.key?.machine} の ccx-agent が受け取りました。結果を待っています` : `が、${m.key?.machine} の ccx-agent を待っています`}`;
   if (m.outcome === MarkOutcome.FAILED) return `${m.off ? "未整理に戻せませんでした" : later ? "「あとで」に入れられませんでした" : "終わりにできませんでした"}: ${m.detail}`;
   return m.off ? "未整理に戻しました" : later ? "「あとで」に入れました" : "終わりにしました";
 }

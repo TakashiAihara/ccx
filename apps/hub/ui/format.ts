@@ -31,18 +31,19 @@ export function placeOf(cwd: string): string {
   return repo ? repo[1]! : cwd.replace(/^\/(home|Users)\/[^/]+(?=\/|$)/, "~");
 }
 
+const NO_REASON = "閉じた (理由の記録なし)";
 /** SessionEnd の hook の reason (Claude Code の文書にある値)。知らない値はそのまま見せる */
-const REASONS: Record<string, string> = {
+const REASONS = new Map(Object.entries({
   prompt_input_exit: "入力待ちの画面で閉じた",
   logout: "ログアウトした",
   clear: "/clear で新しい会話に移った",
   resume: "別の会話に切り替えた",
-  other: "閉じた (理由の記録なし)",
-};
+  other: NO_REASON,
+}));
 
 export function endingOf(e: Ending | undefined): string {
   if (e?.reaped) return "使われないまま時間が過ぎ、ccx-agent が止めた";
-  if (e?.reason) return REASONS[e.reason] ?? e.reason;
-  if (e?.at) return REASONS.other!;
+  if (e?.reason) return REASONS.get(e.reason) ?? e.reason;
+  if (e?.at) return NO_REASON;
   return "終わりの知らせが届いていない";
 }
