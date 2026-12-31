@@ -16,7 +16,7 @@ const TEXT_CHARS = 20_000;
 /**
  * 新しいほうから limit 往復と、その後の止まり方。往復は古い順に返す。
  *
- * 新しい順に 1 行ずつ読んで、limit 往復がそろった所で止める。終わりの event は、最後の往復より後のものだけを数える:
+ * 新しい順に 1 行ずつ読んで、limit 往復がそろった所で止める。止まり方は、最後の往復より後の、いちばん新しい停止だけを見る:
  * 前に閉じて開き直した session では、前の終わり方は今の止まり方ではない
  */
 export function readConversation(sqlite: Database, key: { machine: string; user: string; sessionId: string }, limit: number): { turns: Turn[]; ending: Ending } {
@@ -28,19 +28,25 @@ export function readConversation(sqlite: Database, key: { machine: string; user:
   const ending: Ending = { reason: "", reaped: false, atMs: null };
   // まだ頼んだほうに出会っていない返答。同じ往復の中では、先に出会ったもの (新しいほう) が最後の返答
   let reply: { text: string; atMs: number } | null = null;
-  let talked = false;
+  // 止まり方を読み終えたか。回収の記録はプロセスが消えた後に付くので、新しい順では SessionEnd がその停止の最後に来る。
+  // それより古いものは、前に止まったときのもの
+  let stopped = false;
   for (const r of rows) {
     const d = derive(r.payload);
-    if (r.producer === Producer.CCX_AGENT_REAPED || d.hookEventName === "SessionEnd") {
-      if (talked) continue;
-      if (r.producer === Producer.CCX_AGENT_REAPED) ending.reaped = true;
-      else if (ending.reason === "") ending.reason = d.reason;
+    const reaped = r.producer === Producer.CCX_AGENT_REAPED;
+    if (reaped || d.hookEventName === "SessionEnd") {
+      if (stopped) continue;
+      if (reaped) ending.reaped = true;
+      else {
+        ending.reason = d.reason;
+        stopped = true;
+      }
       ending.atMs ??= r.received_at_ms;
       continue;
     }
     const talk = talkOf(d);
     if (!talk) continue;
-    talked = true;
+    stopped = true;
     if (talk.kind === "reply") {
       reply ??= { text: talk.text, atMs: r.received_at_ms };
       continue;

@@ -178,7 +178,7 @@ export const markRequests = sqliteTable(
  * session の中身を語る event: 頼んだこと、返答、終わり方 (conversation.ts)。部分 index と問い合わせの両方がこの文字列を使う
  * (SQLite は、条件が index の WHERE と同じ形のときだけその index を選ぶ)
  */
-export const TOLD = `(hook_event_name IN ('UserPromptSubmit', 'Stop', 'SessionEnd') OR producer = ${Producer.CCX_AGENT_REAPED})`;
+export const TOLD = `((producer = ${Producer.CLAUDE_CODE_HOOK} AND hook_event_name IN ('UserPromptSubmit', 'Stop', 'SessionEnd')) OR producer = ${Producer.CCX_AGENT_REAPED})`;
 
 /**
  * スキーマの DDL。drizzle-kit の migration ファイルを使わないのは、どれも CREATE ... IF NOT EXISTS で
