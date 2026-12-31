@@ -24,6 +24,8 @@ let root: Root | undefined;
 let calls: string[];
 /** 次から断る method */
 let refuse: string;
+/** 印の依頼に答える前に、agent がもう片付けている */
+let quick: boolean;
 let seq = 0;
 
 // React は document を global から読む。他の test file に残らないよう、終わったら戻す
@@ -63,11 +65,13 @@ function serve(token?: string): void {
   server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(req) {
+    async fetch(req) {
       const method = new URL(req.url).pathname.split("/").at(-1)!;
       calls.push(method);
       if (method === refuse) return new Response('{"code":"internal","message":"no room"}', { status: 500, headers: { "content-type": "application/json" } });
-      return app.fetch(req);
+      const res = await app.fetch(req);
+      if (quick && method === "RequestMark") await agentMarks();
+      return res;
     },
   });
 }
@@ -75,6 +79,7 @@ function serve(token?: string): void {
 beforeEach(async () => {
   calls = [];
   refuse = "";
+  quick = false;
   db = openDb(":memory:");
   dir = await mkdtemp(join(tmpdir(), "ccx-ui-app-"));
 });
@@ -269,6 +274,17 @@ test("Done waits on the machine, then the row leaves and can be brought back", a
   await until("it waits again", () => strip().includes("未整理に戻す依頼が"));
   await agentMarks();
   await until("it is back", () => rows().length === 2);
+});
+
+test("a mark done before the page saw it waiting still takes the row away at once", async () => {
+  session(uuid(1), { label: "alpha" });
+  session(uuid(2), { label: "beta" });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 2);
+  quick = true;
+  await click(button("終わり", rows().find((r) => r.textContent!.includes("alpha"))));
+  await until("the row left", () => names().join() === "beta");
 });
 
 test("what waits can be called off, and a done session can be put back from its tab", async () => {
