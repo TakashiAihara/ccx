@@ -369,7 +369,7 @@ export const ddl = [
       role TEXT NOT NULL,
       metadata TEXT NOT NULL,
       later_at_ms INTEGER,
-      later_note TEXT NOT NULL,
+      later_note TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (machine, os_user, session_id)
     )
   `,
