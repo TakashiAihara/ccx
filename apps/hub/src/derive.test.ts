@@ -26,6 +26,8 @@ describe("derive", () => {
       transcriptPath: "/home/dev/.claude/projects/x/y.jsonl",
       prompt: "",
       lastAssistantMessage: "done",
+      reason: "",
+      source: "",
     });
   });
 

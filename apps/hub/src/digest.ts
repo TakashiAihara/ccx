@@ -53,21 +53,21 @@ export function talkOf(e: { hookEventName: string; prompt: string; lastAssistant
   if (e.hookEventName === "UserPromptSubmit") {
     const text = e.prompt.trim();
     if (text === "" || /^<channel\b[^>]*\skind="heartbeat"/.test(text)) return null;
-    return { kind: "prompt", text: excerpt(text) };
+    return { kind: "prompt", text };
   }
   if (e.hookEventName === "Stop") {
     const text = e.lastAssistantMessage.trim();
     if (text === "" || text === ".") return null;
-    return { kind: "reply", text: excerpt(text) };
+    return { kind: "reply", text };
   }
   return null;
 }
 
-/** 文字の途中 (サロゲートペア) で切らない */
-function excerpt(text: string): string {
+/** 頭の max 文字。文字の途中 (サロゲートペア) で切らない */
+export function excerpt(text: string, max = EXCERPT_CHARS): string {
   // 長い本文を丸ごと文字の配列にしない。1 文字は UTF-16 で高々 2 単位
-  const chars = Array.from(text.slice(0, (EXCERPT_CHARS + 1) * 2));
-  return chars.length > EXCERPT_CHARS ? `${chars.slice(0, EXCERPT_CHARS).join("")}…` : text;
+  const chars = Array.from(text.slice(0, (max + 1) * 2));
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : text;
 }
 
 type HookEvent = {
@@ -88,12 +88,13 @@ type HookEvent = {
 export function digest(tx: Pick<Db, "run">, e: HookEvent): void {
   const talk = talkOf(e);
   if (!talk) return;
+  const text = excerpt(talk.text);
   const key = sql`${e.machine}, ${e.user}, ${agentKindOf(e.sessionId)}, ${e.sessionId}`;
   if (talk.kind === "prompt") {
     const earlier = sql`(first_prompt_ms IS NULL OR (excluded.first_prompt_ms, excluded.first_prompt_seq) < (first_prompt_ms, first_prompt_seq))`;
     tx.run(sql`
       INSERT INTO session_digest (machine, os_user, agent, session_id, turns, first_prompt, first_prompt_ms, first_prompt_seq, last_reply, last_talked_ms)
-      VALUES (${key}, 1, ${talk.text}, ${e.receivedAtMs}, ${e.seq}, '', ${e.receivedAtMs})
+      VALUES (${key}, 1, ${text}, ${e.receivedAtMs}, ${e.seq}, '', ${e.receivedAtMs})
       ON CONFLICT (machine, os_user, agent, session_id) DO UPDATE SET
         turns = turns + 1,
         first_prompt = CASE WHEN ${earlier} THEN excluded.first_prompt ELSE first_prompt END,
@@ -106,7 +107,7 @@ export function digest(tx: Pick<Db, "run">, e: HookEvent): void {
   const later = sql`(last_reply_ms IS NULL OR (excluded.last_reply_ms, excluded.last_reply_seq) > (last_reply_ms, last_reply_seq))`;
   tx.run(sql`
     INSERT INTO session_digest (machine, os_user, agent, session_id, turns, first_prompt, last_reply, last_reply_ms, last_reply_seq, last_talked_ms)
-    VALUES (${key}, 0, '', ${talk.text}, ${e.receivedAtMs}, ${e.seq}, ${e.receivedAtMs})
+    VALUES (${key}, 0, '', ${text}, ${e.receivedAtMs}, ${e.seq}, ${e.receivedAtMs})
     ON CONFLICT (machine, os_user, agent, session_id) DO UPDATE SET
       last_reply = CASE WHEN ${later} THEN excluded.last_reply ELSE last_reply END,
       last_reply_ms = CASE WHEN ${later} THEN excluded.last_reply_ms ELSE last_reply_ms END,

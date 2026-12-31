@@ -23,6 +23,9 @@ service FleetService {
 
   // 「session X は何をしたか」「machine Y で T 以降に何が起きたか」。
   rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+
+  // 1 つの session と、そこで頼んだことと返答。一度も見ていない session は NOT_FOUND。
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
 }
 
 // 鍵は (user, machine, agent, session_id) の 4 つ。
@@ -185,6 +188,21 @@ message ListSessionsRequest {
   // stopped_only のとき、動いているとも止まっているとも言えない (LIVENESS_UNSPECIFIED) ものも含める。
   // ccx-agent の報告が途切れたマシンの session はこれで出る。
   bool include_unknown = 8;
+
+  // 片付き具合で分けたうちの 1 つだけ。入れたら stopped_only と include_unknown は見ない。
+  SessionView view = 9;
+}
+
+// session を「次にどうするか」で分けたもの。どの session もちょうど 1 つに入る。
+enum SessionView {
+  // 分けない。
+  SESSION_VIEW_UNSPECIFIED = 0;
+  // 動いておらず (動いているか分からないものを含む)、終わりとも言われていない。
+  SESSION_VIEW_UNSORTED = 1;
+  // 動いている。
+  SESSION_VIEW_RUNNING = 2;
+  // archived の印があり、動いていない。
+  SESSION_VIEW_DONE = 3;
 }
 
 message ListSessionsResponse {
@@ -219,4 +237,39 @@ message ListEventsRequest {
 message ListEventsResponse {
   // received_at の新しい順。同時刻なら seq の大きい順。
   repeated EventRecord events = 1;
+}
+
+message GetSessionRequest {
+  SessionKey key = 1;
+  // 新しいほうから何往復を返すか。既定 100、上限 1000。
+  uint32 limit = 2;
+}
+
+message GetSessionResponse {
+  Session session = 1;
+  // 古い順。
+  repeated Turn turns = 2;
+  // limit に入らず、返していない往復の数。
+  uint32 earlier_turns = 3;
+  Ending ending = 4;
+}
+
+// 頼んだことと、次に頼むまでの最後の返答の組。hook の payload を写したもので、ツールの実行も heartbeat の往復も
+// 入らない。本文は 20000 文字までで、切ったときは末尾が「…」。
+message Turn {
+  // 空なら、頼んだほうは center に届いていない。
+  string asked = 1;
+  google.protobuf.Timestamp asked_at = 2;
+  // 空なら、返答は center に届いていない (答える前に止まった、続けて次を頼んだ)。
+  string answer = 3;
+  google.protobuf.Timestamp answered_at = 4;
+}
+
+// 最後の往復の後に、どう止まったか。何も届いていなければどの値も空で、これは「止まっていない」ではない。
+message Ending {
+  // SessionEnd の hook の reason をそのまま (prompt_input_exit、logout、other など)。
+  string reason = 1;
+  // ccx-agent が、使われないまま時間が過ぎた session として止めた (docs/design/reap.md)。
+  bool reaped = 2;
+  google.protobuf.Timestamp at = 3;
 }

@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ccx/v1/fleet.proto.
  */
 export const file_ccx_v1_fleet: GenFile = /*@__PURE__*/
-  fileDesc("ChJjY3gvdjEvZmxlZXQucHJvdG8SBmNjeC52MSJhCgpTZXNzaW9uS2V5Eg8KB21hY2hpbmUYASABKAkSDAoEdXNlchgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEiAKBWFnZW50GAQgASgOMhEuY2N4LnYxLkFnZW50S2luZCL1AgoHU2Vzc2lvbhIfCgNrZXkYASABKAsyEi5jY3gudjEuU2Vzc2lvbktleRIuCgpmaXJzdF9zZWVuGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCglsYXN0X3NlZW4YAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBILCgNjd2QYBSABKAkSFwoPdHJhbnNjcmlwdF9wYXRoGAYgASgJEhMKC2V2ZW50X2NvdW50GAcgASgEEhEKCWxhc3RfaG9vaxgIIAEoCRIjCgVzdGF0ZRgJIAEoCzIULmNjeC52MS5TZXNzaW9uU3RhdGUSIgoIbGl2ZW5lc3MYCiABKA4yEC5jY3gudjEuTGl2ZW5lc3MSJQoGZGlnZXN0GAsgASgLMhUuY2N4LnYxLlNlc3Npb25EaWdlc3QieQoNU2Vzc2lvbkRpZ2VzdBIUCgxmaXJzdF9wcm9tcHQYASABKAkSEgoKbGFzdF9yZXBseRgCIAEoCRINCgV0dXJucxgDIAEoDRIvCgtsYXN0X3RhbGtlZBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAisgEKDFNlc3Npb25TdGF0ZRIQCghhcmNoaXZlZBgBIAEoCBINCgVsYWJlbBgCIAEoCRIMCgR0YXNrGAMgASgJEjQKCG1ldGFkYXRhGAQgAygLMiIuY2N4LnYxLlNlc3Npb25TdGF0ZS5NZXRhZGF0YUVudHJ5EgwKBHJvbGUYBSABKAkaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIvsBCgtFdmVudFJlY29yZBIQCghldmVudF9pZBgBIAEoCRIPCgdtYWNoaW5lGAIgASgJEgwKBHVzZXIYAyABKAkSCwoDc2VxGAQgASgEEi8KC3JlY2VpdmVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZwYXJzZWQYBiABKAgSIgoIcHJvZHVjZXIYCyABKA4yEC5jY3gudjEuUHJvZHVjZXISEgoKc2Vzc2lvbl9pZBgHIAEoCRIXCg9ob29rX2V2ZW50X25hbWUYCCABKAkSCwoDY3dkGAkgASgJEg8KB3BheWxvYWQYCiABKAwiqgEKE0xpc3RTZXNzaW9uc1JlcXVlc3QSDwoHbWFjaGluZRgBIAEoCRIMCgR1c2VyGAIgASgJEhMKC2FjdGl2ZV9vbmx5GAMgASgIEg0KBWxpbWl0GAQgASgNEhQKDHN0b3BwZWRfb25seRgFIAEoCBINCgVxdWVyeRgGIAEoCRISCgpwYWdlX3Rva2VuGAcgASgJEhcKD2luY2x1ZGVfdW5rbm93bhgIIAEoCCJmChRMaXN0U2Vzc2lvbnNSZXNwb25zZRIhCghzZXNzaW9ucxgBIAMoCzIPLmNjeC52MS5TZXNzaW9uEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCRISCgp0b3RhbF9zaXplGAMgASgNIt0BChFMaXN0RXZlbnRzUmVxdWVzdBIPCgdtYWNoaW5lGAEgASgJEgwKBHVzZXIYAiABKAkSEgoKc2Vzc2lvbl9pZBgDIAEoCRIXCg9ob29rX2V2ZW50X25hbWUYBCABKAkSKQoFc2luY2UYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEikKBXVudGlsGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBINCgVsaW1pdBgHIAEoDRIXCg9pbmNsdWRlX3BheWxvYWQYCCABKAgiOQoSTGlzdEV2ZW50c1Jlc3BvbnNlEiMKBmV2ZW50cxgBIAMoCzITLmNjeC52MS5FdmVudFJlY29yZCpZCglBZ2VudEtpbmQSGgoWQUdFTlRfS0lORF9VTlNQRUNJRklFRBAAEhoKFkFHRU5UX0tJTkRfQ0xBVURFX0NPREUQARIUChBBR0VOVF9LSU5EX0RFVklOEAIqUAoITGl2ZW5lc3MSGAoUTElWRU5FU1NfVU5TUEVDSUZJRUQQABIUChBMSVZFTkVTU19SVU5OSU5HEAESFAoQTElWRU5FU1NfU1RPUFBFRBACMp4BCgxGbGVldFNlcnZpY2USSQoMTGlzdFNlc3Npb25zEhsuY2N4LnYxLkxpc3RTZXNzaW9uc1JlcXVlc3QaHC5jY3gudjEuTGlzdFNlc3Npb25zUmVzcG9uc2USQwoKTGlzdEV2ZW50cxIZLmNjeC52MS5MaXN0RXZlbnRzUmVxdWVzdBoaLmNjeC52MS5MaXN0RXZlbnRzUmVzcG9uc2ViBnByb3RvMw", [file_ccx_v1_ingest, file_google_protobuf_timestamp]);
+  fileDesc("ChJjY3gvdjEvZmxlZXQucHJvdG8SBmNjeC52MSJhCgpTZXNzaW9uS2V5Eg8KB21hY2hpbmUYASABKAkSDAoEdXNlchgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEiAKBWFnZW50GAQgASgOMhEuY2N4LnYxLkFnZW50S2luZCL1AgoHU2Vzc2lvbhIfCgNrZXkYASABKAsyEi5jY3gudjEuU2Vzc2lvbktleRIuCgpmaXJzdF9zZWVuGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCglsYXN0X3NlZW4YAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCGVuZGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBILCgNjd2QYBSABKAkSFwoPdHJhbnNjcmlwdF9wYXRoGAYgASgJEhMKC2V2ZW50X2NvdW50GAcgASgEEhEKCWxhc3RfaG9vaxgIIAEoCRIjCgVzdGF0ZRgJIAEoCzIULmNjeC52MS5TZXNzaW9uU3RhdGUSIgoIbGl2ZW5lc3MYCiABKA4yEC5jY3gudjEuTGl2ZW5lc3MSJQoGZGlnZXN0GAsgASgLMhUuY2N4LnYxLlNlc3Npb25EaWdlc3QieQoNU2Vzc2lvbkRpZ2VzdBIUCgxmaXJzdF9wcm9tcHQYASABKAkSEgoKbGFzdF9yZXBseRgCIAEoCRINCgV0dXJucxgDIAEoDRIvCgtsYXN0X3RhbGtlZBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAisgEKDFNlc3Npb25TdGF0ZRIQCghhcmNoaXZlZBgBIAEoCBINCgVsYWJlbBgCIAEoCRIMCgR0YXNrGAMgASgJEjQKCG1ldGFkYXRhGAQgAygLMiIuY2N4LnYxLlNlc3Npb25TdGF0ZS5NZXRhZGF0YUVudHJ5EgwKBHJvbGUYBSABKAkaLwoNTWV0YWRhdGFFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIvsBCgtFdmVudFJlY29yZBIQCghldmVudF9pZBgBIAEoCRIPCgdtYWNoaW5lGAIgASgJEgwKBHVzZXIYAyABKAkSCwoDc2VxGAQgASgEEi8KC3JlY2VpdmVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZwYXJzZWQYBiABKAgSIgoIcHJvZHVjZXIYCyABKA4yEC5jY3gudjEuUHJvZHVjZXISEgoKc2Vzc2lvbl9pZBgHIAEoCRIXCg9ob29rX2V2ZW50X25hbWUYCCABKAkSCwoDY3dkGAkgASgJEg8KB3BheWxvYWQYCiABKAwizQEKE0xpc3RTZXNzaW9uc1JlcXVlc3QSDwoHbWFjaGluZRgBIAEoCRIMCgR1c2VyGAIgASgJEhMKC2FjdGl2ZV9vbmx5GAMgASgIEg0KBWxpbWl0GAQgASgNEhQKDHN0b3BwZWRfb25seRgFIAEoCBINCgVxdWVyeRgGIAEoCRISCgpwYWdlX3Rva2VuGAcgASgJEhcKD2luY2x1ZGVfdW5rbm93bhgIIAEoCBIhCgR2aWV3GAkgASgOMhMuY2N4LnYxLlNlc3Npb25WaWV3ImYKFExpc3RTZXNzaW9uc1Jlc3BvbnNlEiEKCHNlc3Npb25zGAEgAygLMg8uY2N4LnYxLlNlc3Npb24SFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJEhIKCnRvdGFsX3NpemUYAyABKA0i3QEKEUxpc3RFdmVudHNSZXF1ZXN0Eg8KB21hY2hpbmUYASABKAkSDAoEdXNlchgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEhcKD2hvb2tfZXZlbnRfbmFtZRgEIAEoCRIpCgVzaW5jZRgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKQoFdW50aWwYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg0KBWxpbWl0GAcgASgNEhcKD2luY2x1ZGVfcGF5bG9hZBgIIAEoCCI5ChJMaXN0RXZlbnRzUmVzcG9uc2USIwoGZXZlbnRzGAEgAygLMhMuY2N4LnYxLkV2ZW50UmVjb3JkIkMKEUdldFNlc3Npb25SZXF1ZXN0Eh8KA2tleRgBIAEoCzISLmNjeC52MS5TZXNzaW9uS2V5Eg0KBWxpbWl0GAIgASgNIooBChJHZXRTZXNzaW9uUmVzcG9uc2USIAoHc2Vzc2lvbhgBIAEoCzIPLmNjeC52MS5TZXNzaW9uEhsKBXR1cm5zGAIgAygLMgwuY2N4LnYxLlR1cm4SFQoNZWFybGllcl90dXJucxgDIAEoDRIeCgZlbmRpbmcYBCABKAsyDi5jY3gudjEuRW5kaW5nIoQBCgRUdXJuEg0KBWFza2VkGAEgASgJEiwKCGFza2VkX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZhbnN3ZXIYAyABKAkSLwoLYW5zd2VyZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlAKBkVuZGluZxIOCgZyZWFzb24YASABKAkSDgoGcmVhcGVkGAIgASgIEiYKAmF0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCpZCglBZ2VudEtpbmQSGgoWQUdFTlRfS0lORF9VTlNQRUNJRklFRBAAEhoKFkFHRU5UX0tJTkRfQ0xBVURFX0NPREUQARIUChBBR0VOVF9LSU5EX0RFVklOEAIqUAoITGl2ZW5lc3MSGAoUTElWRU5FU1NfVU5TUEVDSUZJRUQQABIUChBMSVZFTkVTU19SVU5OSU5HEAESFAoQTElWRU5FU1NfU1RPUFBFRBACKncKC1Nlc3Npb25WaWV3EhwKGFNFU1NJT05fVklFV19VTlNQRUNJRklFRBAAEhkKFVNFU1NJT05fVklFV19VTlNPUlRFRBABEhgKFFNFU1NJT05fVklFV19SVU5OSU5HEAISFQoRU0VTU0lPTl9WSUVXX0RPTkUQAzLjAQoMRmxlZXRTZXJ2aWNlEkkKDExpc3RTZXNzaW9ucxIbLmNjeC52MS5MaXN0U2Vzc2lvbnNSZXF1ZXN0GhwuY2N4LnYxLkxpc3RTZXNzaW9uc1Jlc3BvbnNlEkMKCkxpc3RFdmVudHMSGS5jY3gudjEuTGlzdEV2ZW50c1JlcXVlc3QaGi5jY3gudjEuTGlzdEV2ZW50c1Jlc3BvbnNlEkMKCkdldFNlc3Npb24SGS5jY3gudjEuR2V0U2Vzc2lvblJlcXVlc3QaGi5jY3gudjEuR2V0U2Vzc2lvblJlc3BvbnNlYgZwcm90bzM", [file_ccx_v1_ingest, file_google_protobuf_timestamp]);
 
 /**
  * 鍵は (user, machine, agent, session_id) の 4 つ。
@@ -387,6 +387,13 @@ export type ListSessionsRequest = Message<"ccx.v1.ListSessionsRequest"> & {
    * @generated from field: bool include_unknown = 8;
    */
   includeUnknown: boolean;
+
+  /**
+   * 片付き具合で分けたうちの 1 つだけ。入れたら stopped_only と include_unknown は見ない。
+   *
+   * @generated from field: ccx.v1.SessionView view = 9;
+   */
+  view: SessionView;
 };
 
 /**
@@ -509,6 +516,138 @@ export const ListEventsResponseSchema: GenMessage<ListEventsResponse> = /*@__PUR
   messageDesc(file_ccx_v1_fleet, 8);
 
 /**
+ * @generated from message ccx.v1.GetSessionRequest
+ */
+export type GetSessionRequest = Message<"ccx.v1.GetSessionRequest"> & {
+  /**
+   * @generated from field: ccx.v1.SessionKey key = 1;
+   */
+  key?: SessionKey | undefined;
+
+  /**
+   * 新しいほうから何往復を返すか。既定 100、上限 1000。
+   *
+   * @generated from field: uint32 limit = 2;
+   */
+  limit: number;
+};
+
+/**
+ * Describes the message ccx.v1.GetSessionRequest.
+ * Use `create(GetSessionRequestSchema)` to create a new message.
+ */
+export const GetSessionRequestSchema: GenMessage<GetSessionRequest> = /*@__PURE__*/
+  messageDesc(file_ccx_v1_fleet, 9);
+
+/**
+ * @generated from message ccx.v1.GetSessionResponse
+ */
+export type GetSessionResponse = Message<"ccx.v1.GetSessionResponse"> & {
+  /**
+   * @generated from field: ccx.v1.Session session = 1;
+   */
+  session?: Session | undefined;
+
+  /**
+   * 古い順。
+   *
+   * @generated from field: repeated ccx.v1.Turn turns = 2;
+   */
+  turns: Turn[];
+
+  /**
+   * limit に入らず、返していない往復の数。
+   *
+   * @generated from field: uint32 earlier_turns = 3;
+   */
+  earlierTurns: number;
+
+  /**
+   * @generated from field: ccx.v1.Ending ending = 4;
+   */
+  ending?: Ending | undefined;
+};
+
+/**
+ * Describes the message ccx.v1.GetSessionResponse.
+ * Use `create(GetSessionResponseSchema)` to create a new message.
+ */
+export const GetSessionResponseSchema: GenMessage<GetSessionResponse> = /*@__PURE__*/
+  messageDesc(file_ccx_v1_fleet, 10);
+
+/**
+ * 頼んだことと、次に頼むまでの最後の返答の組。hook の payload を写したもので、ツールの実行も heartbeat の往復も
+ * 入らない。本文は 20000 文字までで、切ったときは末尾が「…」。
+ *
+ * @generated from message ccx.v1.Turn
+ */
+export type Turn = Message<"ccx.v1.Turn"> & {
+  /**
+   * 空なら、頼んだほうは center に届いていない。
+   *
+   * @generated from field: string asked = 1;
+   */
+  asked: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp asked_at = 2;
+   */
+  askedAt?: Timestamp | undefined;
+
+  /**
+   * 空なら、返答は center に届いていない (答える前に止まった、続けて次を頼んだ)。
+   *
+   * @generated from field: string answer = 3;
+   */
+  answer: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp answered_at = 4;
+   */
+  answeredAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ccx.v1.Turn.
+ * Use `create(TurnSchema)` to create a new message.
+ */
+export const TurnSchema: GenMessage<Turn> = /*@__PURE__*/
+  messageDesc(file_ccx_v1_fleet, 11);
+
+/**
+ * 最後の往復の後に、どう止まったか。何も届いていなければどの値も空で、これは「止まっていない」ではない。
+ *
+ * @generated from message ccx.v1.Ending
+ */
+export type Ending = Message<"ccx.v1.Ending"> & {
+  /**
+   * SessionEnd の hook の reason をそのまま (prompt_input_exit、logout、other など)。
+   *
+   * @generated from field: string reason = 1;
+   */
+  reason: string;
+
+  /**
+   * ccx-agent が、使われないまま時間が過ぎた session として止めた (docs/design/reap.md)。
+   *
+   * @generated from field: bool reaped = 2;
+   */
+  reaped: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp at = 3;
+   */
+  at?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ccx.v1.Ending.
+ * Use `create(EndingSchema)` to create a new message.
+ */
+export const EndingSchema: GenMessage<Ending> = /*@__PURE__*/
+  messageDesc(file_ccx_v1_fleet, 12);
+
+/**
  * どの agent の session か。
  *
  * @generated from enum ccx.v1.AgentKind
@@ -571,6 +710,47 @@ export const LivenessSchema: GenEnum<Liveness> = /*@__PURE__*/
   enumDesc(file_ccx_v1_fleet, 1);
 
 /**
+ * session を「次にどうするか」で分けたもの。どの session もちょうど 1 つに入る。
+ *
+ * @generated from enum ccx.v1.SessionView
+ */
+export enum SessionView {
+  /**
+   * 分けない。
+   *
+   * @generated from enum value: SESSION_VIEW_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * 動いておらず (動いているか分からないものを含む)、終わりとも言われていない。
+   *
+   * @generated from enum value: SESSION_VIEW_UNSORTED = 1;
+   */
+  UNSORTED = 1,
+
+  /**
+   * 動いている。
+   *
+   * @generated from enum value: SESSION_VIEW_RUNNING = 2;
+   */
+  RUNNING = 2,
+
+  /**
+   * archived の印があり、動いていない。
+   *
+   * @generated from enum value: SESSION_VIEW_DONE = 3;
+   */
+  DONE = 3,
+}
+
+/**
+ * Describes the enum ccx.v1.SessionView.
+ */
+export const SessionViewSchema: GenEnum<SessionView> = /*@__PURE__*/
+  enumDesc(file_ccx_v1_fleet, 2);
+
+/**
  * 集めたものを読み返す口。ingest.proto が「運ぶ形」を定めるのに対し、こちらは
  * 「解釈した形」を定める。
  *
@@ -606,6 +786,16 @@ export const FleetService: GenService<{
     methodKind: "unary";
     input: typeof ListEventsRequestSchema;
     output: typeof ListEventsResponseSchema;
+  },
+  /**
+   * 1 つの session と、そこで頼んだことと返答。一度も見ていない session は NOT_FOUND。
+   *
+   * @generated from rpc ccx.v1.FleetService.GetSession
+   */
+  getSession: {
+    methodKind: "unary";
+    input: typeof GetSessionRequestSchema;
+    output: typeof GetSessionResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_ccx_v1_fleet, 0);

@@ -38,6 +38,8 @@ const (
 	FleetServiceListSessionsProcedure = "/ccx.v1.FleetService/ListSessions"
 	// FleetServiceListEventsProcedure is the fully-qualified name of the FleetService's ListEvents RPC.
 	FleetServiceListEventsProcedure = "/ccx.v1.FleetService/ListEvents"
+	// FleetServiceGetSessionProcedure is the fully-qualified name of the FleetService's GetSession RPC.
+	FleetServiceGetSessionProcedure = "/ccx.v1.FleetService/GetSession"
 )
 
 // FleetServiceClient is a client for the ccx.v1.FleetService service.
@@ -46,6 +48,8 @@ type FleetServiceClient interface {
 	ListSessions(context.Context, *connect.Request[v1.ListSessionsRequest]) (*connect.Response[v1.ListSessionsResponse], error)
 	// 「session X は何をしたか」「machine Y で T 以降に何が起きたか」。
 	ListEvents(context.Context, *connect.Request[v1.ListEventsRequest]) (*connect.Response[v1.ListEventsResponse], error)
+	// 1 つの session と、そこで頼んだことと返答。一度も見ていない session は NOT_FOUND。
+	GetSession(context.Context, *connect.Request[v1.GetSessionRequest]) (*connect.Response[v1.GetSessionResponse], error)
 }
 
 // NewFleetServiceClient constructs a client for the ccx.v1.FleetService service. By default, it
@@ -71,6 +75,12 @@ func NewFleetServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(fleetServiceMethods.ByName("ListEvents")),
 			connect.WithClientOptions(opts...),
 		),
+		getSession: connect.NewClient[v1.GetSessionRequest, v1.GetSessionResponse](
+			httpClient,
+			baseURL+FleetServiceGetSessionProcedure,
+			connect.WithSchema(fleetServiceMethods.ByName("GetSession")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -78,6 +88,7 @@ func NewFleetServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 type fleetServiceClient struct {
 	listSessions *connect.Client[v1.ListSessionsRequest, v1.ListSessionsResponse]
 	listEvents   *connect.Client[v1.ListEventsRequest, v1.ListEventsResponse]
+	getSession   *connect.Client[v1.GetSessionRequest, v1.GetSessionResponse]
 }
 
 // ListSessions calls ccx.v1.FleetService.ListSessions.
@@ -90,12 +101,19 @@ func (c *fleetServiceClient) ListEvents(ctx context.Context, req *connect.Reques
 	return c.listEvents.CallUnary(ctx, req)
 }
 
+// GetSession calls ccx.v1.FleetService.GetSession.
+func (c *fleetServiceClient) GetSession(ctx context.Context, req *connect.Request[v1.GetSessionRequest]) (*connect.Response[v1.GetSessionResponse], error) {
+	return c.getSession.CallUnary(ctx, req)
+}
+
 // FleetServiceHandler is an implementation of the ccx.v1.FleetService service.
 type FleetServiceHandler interface {
 	// 「今フリートに何が居るか」。
 	ListSessions(context.Context, *connect.Request[v1.ListSessionsRequest]) (*connect.Response[v1.ListSessionsResponse], error)
 	// 「session X は何をしたか」「machine Y で T 以降に何が起きたか」。
 	ListEvents(context.Context, *connect.Request[v1.ListEventsRequest]) (*connect.Response[v1.ListEventsResponse], error)
+	// 1 つの session と、そこで頼んだことと返答。一度も見ていない session は NOT_FOUND。
+	GetSession(context.Context, *connect.Request[v1.GetSessionRequest]) (*connect.Response[v1.GetSessionResponse], error)
 }
 
 // NewFleetServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -117,12 +135,20 @@ func NewFleetServiceHandler(svc FleetServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(fleetServiceMethods.ByName("ListEvents")),
 		connect.WithHandlerOptions(opts...),
 	)
+	fleetServiceGetSessionHandler := connect.NewUnaryHandler(
+		FleetServiceGetSessionProcedure,
+		svc.GetSession,
+		connect.WithSchema(fleetServiceMethods.ByName("GetSession")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/ccx.v1.FleetService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case FleetServiceListSessionsProcedure:
 			fleetServiceListSessionsHandler.ServeHTTP(w, r)
 		case FleetServiceListEventsProcedure:
 			fleetServiceListEventsHandler.ServeHTTP(w, r)
+		case FleetServiceGetSessionProcedure:
+			fleetServiceGetSessionHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -138,4 +164,8 @@ func (UnimplementedFleetServiceHandler) ListSessions(context.Context, *connect.R
 
 func (UnimplementedFleetServiceHandler) ListEvents(context.Context, *connect.Request[v1.ListEventsRequest]) (*connect.Response[v1.ListEventsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ccx.v1.FleetService.ListEvents is not implemented"))
+}
+
+func (UnimplementedFleetServiceHandler) GetSession(context.Context, *connect.Request[v1.GetSessionRequest]) (*connect.Response[v1.GetSessionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("ccx.v1.FleetService.GetSession is not implemented"))
 }

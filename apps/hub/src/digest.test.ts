@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { AgentKind } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 
 import { openDb, type Db } from "./db/open.ts";
-import { agentKindOf, buildSessionDigest, EXCERPT_CHARS, talkOf } from "./digest.ts";
+import { agentKindOf, buildSessionDigest, excerpt, EXCERPT_CHARS, talkOf } from "./digest.ts";
 import { ingest, listSessions, type IncomingEvent } from "./store.ts";
 
 const BEAT = '<channel source="ccx" kind="heartbeat">\nheartbeat\n</channel>';
@@ -88,11 +88,11 @@ describe("talkOf", () => {
   });
 
   test("長い本文は文字の境目で切り、切った印を付ける", () => {
-    expect(prompt("あ".repeat(EXCERPT_CHARS))!.text).toBe("あ".repeat(EXCERPT_CHARS));
-    expect(prompt("あ".repeat(EXCERPT_CHARS + 1))!.text).toBe(`${"あ".repeat(EXCERPT_CHARS)}…`);
+    expect(excerpt("あ".repeat(EXCERPT_CHARS))).toBe("あ".repeat(EXCERPT_CHARS));
+    expect(excerpt("あ".repeat(EXCERPT_CHARS + 1))).toBe(`${"あ".repeat(EXCERPT_CHARS)}…`);
     // 2 単位の文字
-    expect(prompt("😀".repeat(EXCERPT_CHARS))!.text).toBe("😀".repeat(EXCERPT_CHARS));
-    expect(prompt("a" + "😀".repeat(EXCERPT_CHARS))!.text).toBe(`a${"😀".repeat(EXCERPT_CHARS - 1)}…`);
+    expect(excerpt("😀".repeat(EXCERPT_CHARS))).toBe("😀".repeat(EXCERPT_CHARS));
+    expect(excerpt("a" + "😀".repeat(EXCERPT_CHARS))).toBe(`a${"😀".repeat(EXCERPT_CHARS - 1)}…`);
   });
 });
 
