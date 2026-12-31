@@ -1,6 +1,5 @@
 import { createConnectRouter } from "@connectrpc/connect";
 import { createFetchHandler } from "@connectrpc/connect/protocol";
-import { createHash } from "node:crypto";
 
 import { Hono } from "hono";
 
@@ -18,11 +17,7 @@ import { relayImpl } from "./relay.ts";
 import { resumeImpl } from "./resume.ts";
 import { fleetImpl, ingestImpl } from "./services.ts";
 import { transcriptImpl } from "./transcript.ts";
-import { UI_HTML, UI_SCRIPT } from "./ui.ts";
-
-// script は UI_HTML に埋めた UI_SCRIPT の 1 つだけを hash で許す。他の inline script は通さない
-const UI_SCRIPT_HASH = createHash("sha256").update(UI_SCRIPT).digest("base64");
-const UI_CSP = `default-src 'none'; script-src 'sha256-${UI_SCRIPT_HASH}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+import { uiPage } from "./ui.ts";
 
 /**
  * Hono の上に Connect の handler を貼る。
@@ -67,12 +62,10 @@ export function createApp(
   // `/ui` は auth の例外 (GET / HEAD のみ)。CSP は、ハッシュの合う 1 つの script と inline の style
   // 以外の読込 (同じ origin のものも) と、他 origin への fetch / XHR と form の送信を止める。
   // navigation や window.open は止めない
-  app.get("/ui", (c) =>
-    c.body(UI_HTML, 200, {
-      "content-type": "text/html; charset=utf-8",
-      "content-security-policy": UI_CSP,
-    }),
-  );
+  app.get("/ui", async (c) => {
+    const { html, csp } = await uiPage();
+    return c.body(html, 200, { "content-type": "text/html; charset=utf-8", "content-security-policy": csp });
+  });
 
   // S3 互換の object API (#121)。`/:bucket` と `/:bucket/*` を取るので、上の route
   // (`/healthz`, `/ui` と Connect) より後に載せる。Hono は登録順に照合する。`healthz` と `ui` は

@@ -1,0 +1,112 @@
+import { Code, ConnectError, type Interceptor } from "@connectrpc/connect";
+import { createConnectQueryKey, useMutation, useQuery } from "@connectrpc/connect-query";
+import { createConnectTransport } from "@connectrpc/connect-web";
+import { timestampMs } from "@bufbuild/protobuf/wkt";
+import { useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { FleetService, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { MarkService, SessionMark, type RequestMarkRequest } from "@ccx/proto/ccx/v1/mark_pb.ts";
+import { ResumeService } from "@ccx/proto/ccx/v1/resume_pb.ts";
+
+import { idOf, nameOf } from "./format.ts";
+import { latestById, openPending, standingOf, type Latest, type Standing } from "./requests.ts";
+
+const TOKEN_KEY = "ccx-center-token";
+/** 待っている依頼があるあいだと、それ以外の、読み直す間隔 */
+export const PENDING_MS = 2_000;
+export const REFRESH_MS = 30_000;
+/** 印の依頼はマシンが戻るまで何日でも待つので、こまめに見るのは置いてすぐの間だけ */
+const MARK_WATCH_MS = 60_000;
+const WAIT_SECONDS = 40;
+
+export const token = {
+  get: () => localStorage.getItem(TOKEN_KEY) ?? "",
+  set: (t: string) => localStorage.setItem(TOKEN_KEY, t),
+  clear: () => localStorage.removeItem(TOKEN_KEY),
+};
+
+const withToken: Interceptor = (next) => (req) => {
+  const t = token.get();
+  if (t) req.header.set("authorization", `Bearer ${t}`);
+  return next(req);
+};
+export const transport = () => createConnectTransport({ baseUrl: location.origin, interceptors: [withToken] });
+
+export const isUnauthorized = (e: unknown): boolean => ConnectError.from(e).code === Code.Unauthenticated;
+/** もう一度聞けば通るかもしれない失敗。center がはっきり断ったものは、聞き直さずすぐ見せる */
+export const isTransient = (e: unknown): boolean => [Code.Unavailable, Code.Unknown, Code.Internal, Code.DeadlineExceeded].includes(ConnectError.from(e).code);
+export const errorText = (e: unknown): string => ConnectError.from(e).message;
+
+/** names は、画面に出た session の呼び名。一覧から消えた後も「さっきの操作」がその名で呼ぶ */
+type Requests = { latest: Map<string, Latest>; error: string; names: Map<string, string> };
+const RequestsContext = createContext<Requests>({ latest: new Map(), error: "", names: new Map() });
+export const useRequests = (): Requests => useContext(RequestsContext);
+
+const MARKS = createConnectQueryKey({ schema: MarkService.method.listMarkRequests, cardinality: "finite" });
+const OPENS = createConnectQueryKey({ schema: ResumeService.method.listResumeRequests, cardinality: "finite" });
+
+/** session への依頼を読み続ける。待っていた依頼が終わったら、session の一覧と詳細も読み直す */
+export function RequestsProvider({ children }: { children: ReactNode }) {
+  const client = useQueryClient();
+  const opens = useQuery(ResumeService.method.listResumeRequests, { limit: 200 }, { refetchInterval: (q) => (q.state.data?.requests.some(openPending) ? PENDING_MS : REFRESH_MS) });
+  const marks = useQuery(
+    MarkService.method.listMarkRequests,
+    { limit: 1000 },
+    {
+      refetchInterval: (q) =>
+        q.state.data?.requests.some((m) => !m.finishedAt && m.requestedAt && Date.now() - timestampMs(m.requestedAt) < MARK_WATCH_MS) ? PENDING_MS : REFRESH_MS,
+    },
+  );
+  const latest = useMemo(() => latestById(opens.data?.requests ?? [], marks.data?.requests ?? []), [opens.data, marks.data]);
+
+  const waited = useRef(new Set<string>());
+  useEffect(() => {
+    const all = [...(opens.data?.requests ?? []), ...(marks.data?.requests ?? [])];
+    const finished = all.some((r) => r.finishedAt && waited.current.has(r.id));
+    waited.current = new Set(all.filter((r) => !r.finishedAt).map((r) => r.id));
+    if (finished) void client.invalidateQueries({ queryKey: createConnectQueryKey({ schema: FleetService, cardinality: undefined }) });
+  }, [client, opens.data, marks.data]);
+
+  const [names] = useState(() => new Map<string, string>());
+  const failed = opens.error ?? marks.error;
+  const value = useMemo(() => ({ latest, error: failed ? errorText(failed) : "", names }), [latest, failed, names]);
+  return <RequestsContext value={value}>{children}</RequestsContext>;
+}
+
+/** 印を頼む。依頼の一覧を読み直すまでを 1 つの操作にするので、その間にもう一度は押せない */
+export function useMark() {
+  const client = useQueryClient();
+  const m = useMutation(MarkService.method.requestMark, { onSuccess: () => client.invalidateQueries({ queryKey: MARKS }) });
+  return {
+    busy: m.isPending,
+    error: m.error ? errorText(m.error) : "",
+    mark: (key: RequestMarkRequest["key"], off: boolean) => m.mutate({ key, mark: SessionMark.ARCHIVED, off }),
+  };
+}
+
+export type Actions = Standing & { busy: boolean; open: () => void; toggleMark: () => void };
+
+export function useActions(s: Session): Actions {
+  const client = useQueryClient();
+  const { latest, names } = useRequests();
+  const id = idOf(s.key);
+  const name = nameOf(s);
+  useEffect(() => void names.set(id, name), [names, id, name]);
+  const standing = standingOf(s, latest.get(id));
+  const marking = useMark();
+  const opening = useMutation(ResumeService.method.requestResume, { onSuccess: () => client.invalidateQueries({ queryKey: OPENS }) });
+  const busy = marking.busy || opening.isPending;
+  const error = opening.error ? errorText(opening.error) : marking.error;
+  return {
+    ...standing,
+    note: error || standing.note,
+    canOpen: standing.canOpen && !busy,
+    busy,
+    open: () => opening.mutate({ key: s.key, waitSeconds: WAIT_SECONDS }),
+    toggleMark: () => {
+      opening.reset();
+      marking.mark(s.key, standing.mark.off);
+    },
+  };
+}

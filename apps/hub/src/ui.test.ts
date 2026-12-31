@@ -7,12 +7,9 @@ import { join } from "node:path";
 import { openDb, type Db } from "./db/open.ts";
 import { ObjectStore } from "./objects.ts";
 import { createApp } from "./server.ts";
-import { ingest } from "./store.ts";
 
-// 開き直す候補を選んで開く Web UI (#261)。ページは token 無しで返し、ページの JS が
-// 人から受けた token を Bearer に付けて Connect の JSON で RPC を呼ぶ。
-// ここで見るのは「ページが出ること」「ページ以外は今までどおり token が要ること」
-// 「ページが送る JSON の形を center が受けること」。描画と操作はここでは見ない (ブラウザで確かめる)
+// ページを token 無しで返すこと、ページ以外は今までどおり token が要ること、CSP がページの script 1 つだけを許すこと。
+// 画面の動きは apps/hub/ui/app.test.tsx が見る
 const TOKEN = "ui-test-token-0123456789";
 let server: ReturnType<typeof Bun.serve>;
 let db: Db;
@@ -39,18 +36,11 @@ const rpc = (path: string, body: unknown, token?: string) =>
     body: JSON.stringify(body),
   });
 
-test("GET /ui returns the page without a token, and the page calls the three RPCs it needs", async () => {
+test("GET /ui returns the page without a token", async () => {
   const res = await fetch(`${base}/ui`);
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toContain("text/html");
-  const html = await res.text();
-  expect(html).toContain("<!doctype html>");
-  expect(html).toContain("ccx.v1.FleetService/ListSessions");
-  expect(html).toContain("ccx.v1.ResumeService/RequestResume");
-  expect(html).toContain("ccx.v1.ResumeService/ListResumeRequests");
-  expect(html).toContain("stoppedOnly");
-  // the first list can take seconds; the page says it is loading rather than show an empty table
-  expect(html).toContain("loading...");
+  expect(await res.text()).toStartWith("<!doctype html>");
 });
 
 // ページの中の script は 1 つだけ。テストはそれを取り出して、構文と CSP のハッシュを確かめる
@@ -94,62 +84,11 @@ test("only GET and HEAD of /ui itself skip the token", async () => {
   expect((await rpc("ccx.v1.FleetService/ListSessions", { stoppedOnly: true })).status).toBe(401);
 });
 
-test("the JSON the page sends is what the center reads", async () => {
-  // 一覧の要求は ui-page.test.ts が、ページの script を動かして見る
-  const { html } = await pageScript();
-  const key = { machine: "m1", user: "u1", sessionId: "11111111-2222-3333-4444-555555555555" };
-  const put = await rpc("ccx.v1.ResumeService/RequestResume", { key, waitSeconds: 40 }, TOKEN);
-  expect(put.status).toBe(200);
-  const { request } = (await put.json()) as { request: { id: string; key: typeof key & { agent: string } } };
-  expect(request.key).toEqual({ ...key, agent: "AGENT_KIND_CLAUDE_CODE" });
-
-  // ページは条件を付けずに新しい順の依頼を読み、行の状態もそこから決める
-  const recent = Number(/const RECENT_LIMIT = (\d+);/.exec(html)?.[1]);
-  expect(recent).toBe(50);
-  expect(html).toContain("{ limit: RECENT_LIMIT }");
-  const got = await rpc("ccx.v1.ResumeService/ListResumeRequests", { limit: recent }, TOKEN);
-  const { requests } = (await got.json()) as { requests: { id: string; claimToken?: string }[] };
-  expect(requests.map((r) => r.id)).toEqual([request.id]);
-  expect(requests[0]!.claimToken ?? "").toBe("");
-});
-
-test("a listed session carries what was asked, the last answer and its agent, in the names the page reads", async () => {
-  const id = "11111111-2222-3333-4444-555555555555";
-  const put = (seq: number, sessionId: string, payload: object) => ({
-    eventId: `e${seq}`,
-    machine: "m1",
-    user: "u1",
-    seq,
-    receivedAtMs: Date.now() - 1000 + seq,
-    producer: 1,
-    payload: new TextEncoder().encode(JSON.stringify({ session_id: sessionId, ...payload })),
-  });
-  ingest(db, [
-    put(1, id, { hook_event_name: "UserPromptSubmit", prompt: "find the cause" }),
-    put(2, id, { hook_event_name: "Stop", last_assistant_message: "two causes left" }),
-    put(3, "excited-giraffe", { hook_event_name: "UserPromptSubmit", prompt: "check it" }),
-    { ...put(4, "", {}), producer: 3, payload: new TextEncoder().encode('{"session_ids":[]}') },
-  ]);
-  const res = await rpc("ccx.v1.FleetService/ListSessions", { stoppedOnly: true, limit: 500 }, TOKEN);
-  const { sessions } = (await res.json()) as { sessions: { key: { agent: string }; digest: Record<string, unknown> }[] };
-  expect(sessions.map((s) => s.key.agent)).toEqual(["AGENT_KIND_DEVIN", "AGENT_KIND_CLAUDE_CODE"]);
-  expect(sessions[1]!.digest).toMatchObject({ firstPrompt: "find the cause", lastReply: "two causes left", turns: 1 });
-  expect(sessions[1]!.digest.lastTalked).toBeString();
-
-  const { script } = await pageScript();
-  for (const name of ["d.firstPrompt", "d.lastReply", "d.turns", "d.lastTalked", '"AGENT_KIND_DEVIN"']) expect(script).toContain(name);
-
-  // Open is for Claude Code only. proto3 JSON leaves out an unspecified kind
-  const src = /function cannotOpen\(agent, liveness, machine\) \{[\s\S]*?\n  \}/.exec(script)![0];
-  const cannotOpen = new Function(`return (${src})`)() as (agent?: string, liveness?: string, machine?: string) => string;
-  expect(cannotOpen("AGENT_KIND_CLAUDE_CODE", "LIVENESS_STOPPED", "m1")).toBe("");
-  // a machine whose ccx-agent stopped reporting: its sessions are listed, and may be running
-  expect(cannotOpen("AGENT_KIND_CLAUDE_CODE", undefined, "m1")).toContain("m1 has not reported");
-  expect(cannotOpen("AGENT_KIND_DEVIN", "LIVENESS_STOPPED", "m1")).toContain("Devin");
-  expect(cannotOpen(undefined)).toContain("cannot open");
-
-  // the page never offers Open for a Devin session, and the center refuses one anyway
-  const refused = await rpc("ccx.v1.ResumeService/RequestResume", { key: { machine: "m1", user: "u1", sessionId: id, agent: "AGENT_KIND_DEVIN" } }, TOKEN);
-  expect(refused.status).toBe(400);
-  expect(await refused.text()).toContain("only a Claude Code session can be opened, not DEVIN");
+test("the bundle holds nothing that would end its script early", async () => {
+  // pageScript() reads up to the first </script>, so a stray one inside would leave a script that does not parse
+  const { html, script } = await pageScript();
+  expect(html.match(/<\/script/gi)).toHaveLength(1);
+  // compared as a flag, since a failure would print the whole bundle
+  expect(script.includes("<!--")).toBe(false);
+  expect(script.length).toBeGreaterThan(100_000);
 });
