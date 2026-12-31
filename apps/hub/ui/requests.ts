@@ -6,7 +6,12 @@ import { ResumeOutcome, type ResumeRequest } from "@ccx/proto/ccx/v1/resume_pb.t
 import { idOf } from "./format.ts";
 
 /** 1 つの session への依頼のうち、いちばん新しいもの */
-export type Latest = { open?: ResumeRequest; mark?: MarkRequest };
+export type Latest = {
+  open?: ResumeRequest;
+  mark?: MarkRequest;
+  /** 前に付いた印がある。mark がそれを外す依頼なら、session は待っている間も失敗した後も、見ている一覧に居ない */
+  wasSet?: boolean;
+};
 
 const ms = (t: Timestamp | undefined): number => (t ? timestampMs(t) : 0);
 
@@ -19,6 +24,7 @@ export function latestById(opens: ResumeRequest[], marks: MarkRequest[]): Map<st
   }
   for (const m of marks) {
     const l = at(idOf(m.key));
+    if (m.outcome === MarkOutcome.DONE && !m.off) l.wasSet = true;
     if (!l.mark || ms(m.requestedAt) > ms(l.mark.requestedAt)) l.mark = m;
   }
   return out;
@@ -109,9 +115,11 @@ export type Recent = { id: string; note: string; undo?: MarkRequest; key: NonNul
 const RECENT_MS = 10 * 60_000;
 export function recentOf(latest: Map<string, Latest>, now: number): Recent[] {
   const out: (Recent & { at: number })[] = [];
-  for (const { open, mark } of latest.values()) {
-    if (mark?.key && mark.outcome === MarkOutcome.DONE && now - ms(mark.finishedAt) < RECENT_MS)
-      out.push({ id: mark.id, key: mark.key, note: markNote(mark), undo: mark.off ? undefined : mark, at: ms(mark.finishedAt) });
+  for (const { open, mark, wasSet } of latest.values()) {
+    const at = ms(mark?.finishedAt ?? mark?.requestedAt);
+    // 戻す依頼は、届くまでと失敗したときもここに残す。session は見ている一覧に居ないので、他に出る所が無い
+    if (mark?.key && now - at < RECENT_MS && (mark.outcome === MarkOutcome.DONE || (mark.off && wasSet)))
+      out.push({ id: mark.id, key: mark.key, note: markNote(mark), undo: mark.off === (mark.outcome === MarkOutcome.FAILED) ? mark : undefined, at });
     if (open?.key && open.outcome === ResumeOutcome.OPENED && now - ms(open.finishedAt) < RECENT_MS)
       out.push({ id: open.id, key: open.key, note: openNote(open), at: ms(open.finishedAt) });
   }

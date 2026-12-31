@@ -13,8 +13,8 @@ import { idOf, nameOf } from "./format.ts";
 import { latestById, openPending, standingOf, type Latest, type MarkAction, type Standing } from "./requests.ts";
 
 const TOKEN_KEY = "ccx-center-token";
-/** 待っている依頼があるあいだと、それ以外の、読み直す間隔 */
-export const PENDING_MS = 2_000;
+/** 待っている依頼があるあいだと、それ以外の、読み直す間隔。前者はテストが縮める */
+export const pace = { pendingMs: 2_000 };
 export const REFRESH_MS = 30_000;
 /** 印の依頼はマシンが戻るまで何日でも待つので、こまめに見るのは置いてすぐの間だけ */
 const MARK_WATCH_MS = 60_000;
@@ -49,13 +49,13 @@ const OPENS = createConnectQueryKey({ schema: ResumeService.method.listResumeReq
 /** session への依頼を読み続ける。待っていた依頼が終わったら、session の一覧と詳細も読み直す */
 export function RequestsProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
-  const opens = useQuery(ResumeService.method.listResumeRequests, { limit: 200 }, { refetchInterval: (q) => (q.state.data?.requests.some(openPending) ? PENDING_MS : REFRESH_MS) });
+  const opens = useQuery(ResumeService.method.listResumeRequests, { limit: 200 }, { refetchInterval: (q) => (q.state.data?.requests.some(openPending) ? pace.pendingMs : REFRESH_MS) });
   const marks = useQuery(
     MarkService.method.listMarkRequests,
     { limit: 1000 },
     {
       refetchInterval: (q) =>
-        q.state.data?.requests.some((m) => !m.finishedAt && m.requestedAt && Date.now() - timestampMs(m.requestedAt) < MARK_WATCH_MS) ? PENDING_MS : REFRESH_MS,
+        q.state.data?.requests.some((m) => !m.finishedAt && m.requestedAt && Date.now() - timestampMs(m.requestedAt) < MARK_WATCH_MS) ? pace.pendingMs : REFRESH_MS,
     },
   );
   const latest = useMemo(() => latestById(opens.data?.requests ?? [], marks.data?.requests ?? []), [opens.data, marks.data]);
@@ -80,6 +80,7 @@ export function useMark() {
   const m = useMutation(MarkService.method.requestMark, { onSuccess: () => client.invalidateQueries({ queryKey: MARKS }) });
   return {
     busy: m.isPending,
+    reset: m.reset,
     error: m.error ? errorText(m.error) : "",
     mark: (key: RequestMarkRequest["key"], { mark, off, note }: MarkAction) => m.mutate({ key, mark, off, note }),
   };
@@ -103,7 +104,11 @@ export function useActions(s: Session): Actions {
     note: error || standing.note,
     canOpen: standing.canOpen && !busy,
     busy,
-    open: () => opening.mutate({ key: s.key, waitSeconds: WAIT_SECONDS }),
+    // 行に出すのは最後に押したものの失敗だけ。前の失敗を残すと、いま頼んだことの具合を隠す
+    open: () => {
+      marking.reset();
+      opening.mutate({ key: s.key, waitSeconds: WAIT_SECONDS });
+    },
     mark: (a) => {
       opening.reset();
       marking.mark(s.key, a);
