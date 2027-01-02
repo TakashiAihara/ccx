@@ -243,7 +243,7 @@ sequenceDiagram
     Note over AGENT: a declaration, not permission
     AGENT->>AGENT: waits for the session to actually end
     AGENT->>GC: check
-    GC->>GC: clean? nothing unpushed? no stash? no session?
+    GC->>GC: clean? nothing unpushed on any branch? no stash? no session, nor a transcript of one here?
     alt all clear
         GC->>GC: remove the repodir
         GC->>AGENT: close the workspace too

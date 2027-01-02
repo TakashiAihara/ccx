@@ -12,6 +12,7 @@
  *                                                            /subagents/<path>     subagent の transcript と meta (入れ子あり)
  *                                                            /workflows/<path>     Workflow の run (wf_<id>.json) と script (scripts/)
  *                                                            /session.json         cwd / branch / version / size / sha256
+ *                                                            /transcript.json      Devin CLI の記録 (transcript.jsonl の代わり。devin-transcript.ts)
  *                                                            /state.json           宣言された状態 (archived / label / task / metadata 等。session-state.ts)
  *                                                            /history/<ms>-<op>-<machine>.json  push / pull / prune の履歴
  *
@@ -30,7 +31,7 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import { parseRepoSpec } from "./repospec.ts";
 import { encodeCwd } from "./scan.ts";
-import { claudeHome, holdsDeclared, isEmptyDeclared, normalizeDeclared, readDeclared, sameDeclared, UUID, writeDeclared, type DeclaredState } from "./session-state.ts";
+import { claudeHome, DEVIN_SESSION_ID, holdsDeclared, isEmptyDeclared, normalizeDeclared, readDeclared, sameDeclared, UUID, writeDeclared, type DeclaredState } from "./session-state.ts";
 
 export type TranscriptStore = {
   /** S3 互換の endpoint。ccx-center なら hub.url と同じ */
@@ -88,6 +89,10 @@ export type SessionMeta = {
    * repodir を作る。cwd が git の外なら無い
    */
   repo?: string;
+  /** 記録を書いた agent。無いのは Claude Code。`devin` は transcript.jsonl ではなく transcript.json を持つ (#349) */
+  agent?: "devin";
+  /** Devin が付けた題。sessions.db から取る (記録の JSON には無い) */
+  title?: string;
 };
 
 export type ToolResult = { name: string; sha256: string };
@@ -480,7 +485,7 @@ export class TranscriptClient {
     return out;
   }
 
-  private async readMeta(key: string): Promise<SessionMeta | null> {
+  async readMeta(key: string): Promise<SessionMeta | null> {
     try {
       return (await this.s3.file(key).json()) as SessionMeta;
     } catch (e) {
@@ -556,16 +561,18 @@ export class TranscriptClient {
 
   /**
    * `ls` が出す短い id (先頭一致) を保存先の完全な id にする。完全な id はそのまま。
-   * 一意でなければ AmbiguousSessionId、無ければ null
+   * 一意でなければ AmbiguousSessionId、無ければ null。Devin の id は完全な形でだけ当たる
+   * (resolveSessionId と同じ規則。先頭一致の候補は UUID だけ)
    */
   async resolve(idOrPrefix: string): Promise<string | null> {
     if (UUID.test(idOrPrefix)) return idOrPrefix;
+    const devin = DEVIN_SESSION_ID.test(idOrPrefix) ? idOrPrefix.toLowerCase() : null;
     const ids = new Set<string>();
     for (const m of await this.children(this.root())) {
       for (const u of await this.children(`${this.root()}${m}/`)) {
         for (const s of await this.children(`${this.root()}${m}/${u}/`)) {
           const id = s.replace(/^session_id=/, "");
-          if (id.startsWith(idOrPrefix)) ids.add(id);
+          if (DEVIN_SESSION_ID.test(id) ? id === devin : id.startsWith(idOrPrefix)) ids.add(id);
         }
       }
     }
@@ -590,7 +597,7 @@ export class TranscriptClient {
     return out.sort((a, b) => byString(a.at, b.at));
   }
 
-  private async record(prefix: string, op: HistoryEntry["op"]): Promise<void> {
+  async record(prefix: string, op: HistoryEntry["op"]): Promise<void> {
     const now = new Date();
     const e: HistoryEntry = { op, machine: this.origin.machine, user: this.origin.user, at: now.toISOString() };
     // key は時刻順に並び、同じ ms に 2 回書いても上書きしない
@@ -599,7 +606,7 @@ export class TranscriptClient {
   }
 
   /** object の長さ。無ければ null。無い以外の失敗は投げる (無いと読み替えると、伸びた写しを見逃す) */
-  private async objectSize(key: string): Promise<number | null> {
+  async objectSize(key: string): Promise<number | null> {
     try {
       return (await this.s3.file(key).stat()).size;
     } catch (e) {
@@ -641,11 +648,22 @@ export class TranscriptClient {
   }
 
   /** 保存先の object を読み戻して sha256 を取る。session.json の値ではなく実体で比べるため */
-  private async remoteSha256(key: string): Promise<string | null> {
+  async remoteSha256(key: string): Promise<string | null> {
     if (!(await this.s3.exists(key))) return null;
     const h = new Bun.CryptoHasher("sha256");
     for await (const chunk of this.s3.file(key).stream()) h.update(chunk);
     return h.digest("hex");
+  }
+
+  /** 手元の宣言状態が保存先の state.json と違えば書く。書いた (dryRun なら書くはずだった) かを返す */
+  async syncDeclared(sessionId: string, state: DeclaredState, dryRun: boolean): Promise<boolean> {
+    const remote = await this.readRemoteDeclared(sessionId);
+    if (remote && sameDeclared(remote, state)) return false;
+    // 印が 1 つも無い session に空の state.json を置かない。無いのは空と同じ意味で、
+    // 印を付けたことのない session ごとに PUT が 1 つ増えるだけになる
+    if (!remote && isEmptyDeclared(state)) return false;
+    if (!dryRun) await this.s3.write(`${this.keyPrefix(sessionId)}state.json`, JSON.stringify(state, null, 2));
+    return true;
   }
 
   /**
@@ -670,17 +688,7 @@ export class TranscriptClient {
     } catch (e) {
       stateError = e instanceof Error ? e.message : String(e);
     }
-    const syncState = async () => {
-      if (!state) return false;
-      const remote = await this.readRemoteDeclared(t.sessionId);
-      if (remote && sameDeclared(remote, state)) return false;
-      // 印が 1 つも無い session に空の state.json を置かない。無いのは空と同じ意味で、
-      // 印を付けたことのない session ごとに PUT が 1 つ増えるだけになる
-      if (!remote && isEmptyDeclared(state)) return false;
-      if (opts.dryRun) return true;
-      await this.s3.write(`${prefix}state.json`, JSON.stringify(state, null, 2));
-      return true;
-    };
+    const syncState = async () => state !== null && this.syncDeclared(t.sessionId, state, Boolean(opts.dryRun));
     try {
       await Bun.write(snapshot, Bun.file(t.path));
       for (const k of CARRIED) {
@@ -878,7 +886,7 @@ export class TranscriptClient {
     return { status: "pulled", meta, state, ...applied, path, replaced };
   }
 
-  private async applyState(sessionId: string, state: DeclaredState | null, home: string): Promise<{ stateApplied: boolean; stateError?: string }> {
+  async applyState(sessionId: string, state: DeclaredState | null, home: string): Promise<{ stateApplied: boolean; stateError?: string }> {
     if (!state) return { stateApplied: false };
     try {
       if (await holdsDeclared(sessionId, home)) return { stateApplied: false };
