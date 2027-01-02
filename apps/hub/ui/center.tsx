@@ -1,11 +1,11 @@
 import { Code, ConnectError, type Interceptor } from "@connectrpc/connect";
-import { createConnectQueryKey, useMutation, useQuery } from "@connectrpc/connect-query";
+import { callUnaryMethod, createConnectQueryKey, useMutation, useQuery, useTransport } from "@connectrpc/connect-query";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation as useMutationOf, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { FleetService, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { FleetService, type Session, type SessionKey } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 import { MarkService, type RequestMarkRequest } from "@ccx/proto/ccx/v1/mark_pb.ts";
 import { ResumeService } from "@ccx/proto/ccx/v1/resume_pb.ts";
 
@@ -45,8 +45,8 @@ const NamesContext = createContext<ReadonlyMap<string, string>>(new Map());
 export const useNames = () => useContext(NamesContext);
 export const useRequests = (): Requests => useContext(RequestsContext);
 
-const MARKS = createConnectQueryKey({ schema: MarkService.method.listMarkRequests, cardinality: "finite" });
-const OPENS = createConnectQueryKey({ schema: ResumeService.method.listResumeRequests, cardinality: "finite" });
+const MARK_LIST = createConnectQueryKey({ schema: MarkService.method.listMarkRequests, cardinality: "finite" });
+const OPEN_LIST = createConnectQueryKey({ schema: ResumeService.method.listResumeRequests, cardinality: "finite" });
 
 /** session への依頼を読み続ける。依頼が終わったら、session の一覧と詳細も読み直す */
 export function RequestsProvider({ children }: { children: ReactNode }) {
@@ -85,13 +85,52 @@ export function RequestsProvider({ children }: { children: ReactNode }) {
 /** 印を頼む。依頼の一覧を読み直すまでを 1 つの操作にするので、その間にもう一度は押せない */
 export function useMark() {
   const client = useQueryClient();
-  const m = useMutation(MarkService.method.requestMark, { onSuccess: () => client.invalidateQueries({ queryKey: MARKS }) });
+  const m = useMutation(MarkService.method.requestMark, { onSuccess: () => client.invalidateQueries({ queryKey: MARK_LIST }) });
   return {
     busy: m.isPending,
     reset: m.reset,
     error: m.error ? errorText(m.error) : "",
     mark: (key: RequestMarkRequest["key"], { mark, off, note }: MarkAction) => m.mutate({ key, mark, off, note }),
   };
+}
+
+const AT_ONCE = 6;
+
+/** 同じ印をまとめて頼む。頼めなかったものがあっても残りは頼み、その分を返す */
+export function useMarkMany() {
+  const client = useQueryClient();
+  const to = useTransport();
+  return useMutationOf({
+    mutationFn: async ({ keys, action: { mark, off } }: { keys: SessionKey[]; action: MarkAction }) => {
+      const queue = [...keys];
+      const failed: { key: SessionKey; why: string }[] = [];
+      const work = async () => {
+        for (let key = queue.shift(); key; key = queue.shift()) {
+          try {
+            if (off) {
+              // 印を外す依頼は、別の印を付ける依頼には取って代わらない。未整理に戻すなら、終わっていないそれも外す。
+              // 画面が持っている依頼の一覧は、別のタブや CLI が置いたものをまだ知らないことがあるので、いま読む
+              const { machine, user, sessionId } = key;
+              const { requests } = await callUnaryMethod(to, MarkService.method.listMarkRequests, { machine, user, sessionId });
+              const set = requests.filter((m) => !m.finishedAt && !m.off && m.mark !== mark).map((m) => m.mark);
+              for (const other of new Set(set)) await callUnaryMethod(to, MarkService.method.requestMark, { key, mark: other, off });
+            }
+            await callUnaryMethod(to, MarkService.method.requestMark, { key, mark, off });
+          } catch (e) {
+            // token が断られたなら残りも同じ。失敗として投げれば、token を聞く画面に替わる
+            if (isUnauthorized(e)) {
+              queue.length = 0;
+              throw e;
+            }
+            failed.push({ key, why: errorText(e) });
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: AT_ONCE }, work));
+      await client.invalidateQueries({ queryKey: MARK_LIST });
+      return failed;
+    },
+  });
 }
 
 export type Actions = Standing & { busy: boolean; open: () => void; mark: (a: MarkAction) => void };
@@ -104,7 +143,7 @@ export function useActions(s: Session): Actions {
   useEffect(() => setName(id, name), [setName, id, name]);
   const standing = standingOf(s, latest.get(id));
   const marking = useMark();
-  const opening = useMutation(ResumeService.method.requestResume, { onSuccess: () => client.invalidateQueries({ queryKey: OPENS }) });
+  const opening = useMutation(ResumeService.method.requestResume, { onSuccess: () => client.invalidateQueries({ queryKey: OPEN_LIST }) });
   const busy = marking.busy || opening.isPending;
   const error = opening.error ? errorText(opening.error) : marking.error;
   return {

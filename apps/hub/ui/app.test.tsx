@@ -8,6 +8,7 @@ import type { Root } from "react-dom/client";
 import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 
 import { openDb, type Db } from "../src/db/open.ts";
+import { markRequests } from "../src/db/schema.ts";
 import { ObjectStore } from "../src/objects.ts";
 import { createApp } from "../src/server.ts";
 import { ingest } from "../src/store.ts";
@@ -24,12 +25,16 @@ let root: Root | undefined;
 let calls: string[];
 /** 次から断る method */
 let refuse: string;
+/** 断り始めるまでに通す数 */
+let spare: number;
 /** 断るときの code。internal は、画面が間を置いて聞き直す */
 let code: string;
 /** 答えが遅れる method */
 let late: string;
 /** 印の依頼に答える前に、agent がもう片付けている */
 let quick: boolean;
+/** 印の依頼への答えを、これが終わるまで待たせる */
+let held: Promise<void> | undefined;
 let seq = 0;
 
 // React は document を global から読む。他の test file に残らないよう、終わったら戻す
@@ -72,8 +77,9 @@ function serve(token?: string): void {
     async fetch(req) {
       const method = new URL(req.url).pathname.split("/").at(-1)!;
       calls.push(method);
+      if (method === "RequestMark") await held;
       if (method === late) await Bun.sleep(150);
-      if (method === refuse) return new Response(JSON.stringify({ code, message: "no room" }), { status: 500, headers: { "content-type": "application/json" } });
+      if (method === refuse && spare-- <= 0) return new Response(JSON.stringify({ code, message: "no room" }), { status: 500, headers: { "content-type": "application/json" } });
       const res = await app.fetch(req);
       if (quick && method === "RequestMark") await agentMarks();
       return res;
@@ -84,9 +90,11 @@ function serve(token?: string): void {
 beforeEach(async () => {
   calls = [];
   refuse = "";
+  spare = 0;
   code = "internal";
   late = "";
   quick = false;
+  held = undefined;
   db = openDb(":memory:");
   dir = await mkdtemp(join(tmpdir(), "ccx-ui-app-"));
 });
@@ -378,6 +386,196 @@ test("a session goes to later with a word on what is next, which can be rewritte
   await until("it waits", () => rows()[0]!.textContent!.includes("終わりにする依頼が"));
   await agentMarks();
   await until("it left", () => rows().length === 0);
+});
+
+const box = (label: string) => document.querySelector<HTMLInputElement>(`main:not([hidden]) input[aria-label="${label} を選ぶ"]`)!;
+const all = () => document.querySelector<HTMLInputElement>("main:not([hidden]) .many input")!;
+const rpc = (m: string, body: object) =>
+  fetch(`http://127.0.0.1:${server.port}/ccx.v1.MarkService/${m}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+/** center にある印の依頼: session の番号、印、外すかどうか */
+const asked = async () => {
+  const { requests } = (await rpc("ListMarkRequests", {})) as { requests: { mark: string; off?: boolean; key: { sessionId: string } }[] };
+  return requests.map((r) => `${Number(r.key.sessionId.slice(-1))} ${r.mark.slice(13)} ${r.off === true}`).sort();
+};
+const pickedNames = () => $$("main:not([hidden]) .row.picked .name").map((n) => n.textContent);
+const shiftClick = (e: Element) =>
+  React.act(async () => void e.dispatchEvent(new (win as unknown as { MouseEvent: typeof MouseEvent }).MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true })));
+
+test("many are picked at once, a range with Shift, and marked together; so is the way back", async () => {
+  // newest first: s1 .. s6
+  for (let i = 1; i <= 6; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 6);
+  expect(button("まとめて終わり")).toBeUndefined();
+  await click(box("s2"));
+  await shiftClick(box("s5"));
+  expect(pickedNames()).toEqual(["s2", "s3", "s4", "s5"]);
+  await click(box("s3"));
+  await click(all());
+  expect(pickedNames()).toHaveLength(6);
+  await click(box("s1"));
+  expect(text()).toContain("5 件を選んでいます");
+  await click(button("まとめて終わり"));
+  await until("all asked", () => calls.filter((c) => c === "RequestMark").length === 5);
+  await until("nothing picked", () => pickedNames().length === 0);
+  for (let i = 0; i < 5; i++) await agentMarks();
+  await until("one is left", () => names().join() === "s1");
+  expect($$(".recent li").map((l) => l.textContent)).toEqual(["5 件終わりにしましたまとめて未整理に戻す"]);
+  await click(button("まとめて未整理に戻す"));
+  await until("all asked", () => calls.filter((c) => c === "RequestMark").length === 10);
+  for (let i = 0; i < 5; i++) await agentMarks();
+  await until("all are back", () => rows().length === 6);
+});
+
+test("a row that left the list and came back is not picked", async () => {
+  for (let i = 1; i <= 3; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 3);
+  await click(box("s1"));
+  await click(box("s2"));
+  await type("input[type=search]", "s1");
+  await until("only s1", () => names().join() === "s1");
+  await type("input[type=search]", "");
+  await until("all again", () => rows().length === 3);
+  expect(pickedNames()).toEqual(["s1"]);
+});
+
+test("a token that stops being good brings the gate when many are asked for, and stops the rest", async () => {
+  for (let i = 1; i <= 8; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open("", { token: TOKEN, saved: TOKEN });
+  await until("the rows", () => rows().length === 8);
+  await click(all());
+  localStorage.setItem("ccx-center-token", "changed-elsewhere-0123");
+  await click(button("まとめて終わり"));
+  await until("the gate", () => document.body.textContent!.includes("断られました"));
+  // the first refusal is enough: what was still in line is not asked for
+  expect(calls.filter((c) => c === "RequestMark").length).toBeLessThan(8);
+});
+
+test("what could not be asked for stays picked, with the reason; what left the list does not", async () => {
+  for (let i = 1; i <= 3; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 3);
+  await click(all());
+  refuse = "RequestMark";
+  await click(button("まとめてあとで"));
+  await until("the reason", () => text().includes("3 件は頼めませんでした") && text().includes("no room"));
+  expect(pickedNames()).toHaveLength(3);
+  refuse = "";
+  running(uuid(2));
+  await type("input[type=search]", "s");
+  await until("s2 left", () => rows().length === 2);
+  await click(button("まとめてあとで"));
+  await until("two asked", () => calls.filter((c) => c === "RequestMark").length === 5);
+});
+
+test("what is picked or let go while many are being asked for stays so", async () => {
+  for (let i = 1; i <= 3; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 3);
+  await click(box("s1"));
+  await click(box("s2"));
+  const { promise, resolve } = Promise.withResolvers<void>();
+  held = promise;
+  refuse = "RequestMark";
+  await click(button("まとめて終わり"));
+  await click(box("s2"));
+  await click(box("s3"));
+  await React.act(async () => resolve());
+  // s2 failed as well, but was let go
+  await until("the reason", () => text().includes("1 件は頼めませんでした"));
+  expect(pickedNames()).toEqual(["s1", "s3"]);
+  await click(box("s1"));
+  expect(text()).not.toContain("頼めませんでした");
+});
+
+test("putting many back to unsorted calls off what waits to end one of them", async () => {
+  for (let i = 1; i <= 2; i++) {
+    session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+    mark(uuid(i), false, `s${i}`, {}, "");
+  }
+  running();
+  await open("#/later");
+  await until("the rows", () => rows().length === 2);
+  await click(button("終わり", rows().find((r) => r.textContent!.includes("s1"))));
+  await until("it waits", () => text().includes("終わりにする依頼が"));
+  await click(all());
+  await click(button("まとめて未整理に戻す"));
+  await until("nothing picked", () => pickedNames().length === 0);
+  expect(await asked()).toEqual(["1 ARCHIVED true", "1 LATER true", "2 LATER true"]);
+});
+
+test("putting many back knows of a request put elsewhere since the page last read them", async () => {
+  session(uuid(1), { label: "s1" });
+  mark(uuid(1), false, "s1", {}, "");
+  running();
+  await open("#/later");
+  await until("the row", () => rows().length === 1);
+  await rpc("RequestMark", { key: { machine: "m1", user: "dev", sessionId: uuid(1) }, mark: "SESSION_MARK_ARCHIVED" });
+  await click(all());
+  await click(button("まとめて未整理に戻す"));
+  await until("nothing picked", () => pickedNames().length === 0);
+  expect(await asked()).toEqual(["1 ARCHIVED true", "1 LATER true"]);
+});
+
+test("putting many back finds a request behind a thousand newer ones", async () => {
+  session(uuid(1), { label: "s1" });
+  mark(uuid(1), false, "s1", {}, "");
+  running();
+  await open("#/done");
+  await rpc("RequestMark", { key: { machine: "m1", user: "dev", sessionId: uuid(1) }, mark: "SESSION_MARK_ARCHIVED" });
+  const [row] = db.select().from(markRequests).all();
+  const later = Array.from({ length: 1000 }, (_, i) => ({ ...row!, id: `n${i}`, sessionId: uuid(1000 + i), requestedAtMs: row!.requestedAtMs + 1 + i }));
+  for (let i = 0; i < later.length; i += 100) db.insert(markRequests).values(later.slice(i, i + 100)).run();
+  await go("#/later");
+  await until("the row", () => rows().length === 1);
+  await click(all());
+  await click(button("まとめて未整理に戻す"));
+  await until("nothing picked", () => pickedNames().length === 0);
+  const { requests } = (await rpc("ListMarkRequests", { sessionId: uuid(1) })) as { requests: { mark: string; off?: boolean }[] };
+  expect(requests.map((r) => `${r.mark.slice(13)} ${r.off === true}`).sort()).toEqual(["ARCHIVED true", "LATER true"]);
+});
+
+test("when only some can be brought back at once, it says how many could not, and why", async () => {
+  for (let i = 1; i <= 5; i++) session(uuid(i), { label: `s${i}`, agoMs: DAY * i });
+  running();
+  await open();
+  await until("the rows", () => rows().length === 5);
+  await click(all());
+  await click(button("まとめて終わり"));
+  await until("all asked", () => calls.filter((c) => c === "RequestMark").length === 5);
+  for (let i = 0; i < 5; i++) await agentMarks();
+  await until("the strip", () => button("まとめて未整理に戻す") !== undefined);
+  refuse = "RequestMark";
+  spare = 3;
+  await click(button("まとめて未整理に戻す"));
+  await until("the rest is told", () => text().includes("2 件は頼めませんでした: [internal] no room"));
+  await until("the way back for them", () => $$(".recent button").filter((b) => b.textContent === "未整理に戻す").length === 2);
+  expect(text()).toContain("2 件は頼めませんでした: [internal] no room");
+  refuse = "";
+  await click($$(".recent button").find((b) => b.textContent === "未整理に戻す"));
+  await until("asked", () => !text().includes("頼めませんでした"));
+});
+
+test("putting many back also undoes a mark the agent is setting while another waits behind it", async () => {
+  session(uuid(1), { label: "s1" });
+  mark(uuid(1), false, "s1", {}, "");
+  running();
+  const key = { machine: "m1", user: "dev", sessionId: uuid(1) };
+  await open("#/later");
+  await until("the row", () => rows().length === 1);
+  await rpc("RequestMark", { key, mark: "SESSION_MARK_ARCHIVED" });
+  await rpc("ClaimMark", { machine: "m1", user: "dev" });
+  await rpc("RequestMark", { key, mark: "SESSION_MARK_LATER" });
+  await click(all());
+  await click(button("まとめて未整理に戻す"));
+  await until("nothing picked", () => pickedNames().length === 0);
+  expect(await asked()).toEqual(["1 ARCHIVED false", "1 ARCHIVED true", "1 LATER false", "1 LATER true"]);
 });
 
 test("a mark that failed, or that the center refused, says why on its row and can be asked for again", async () => {
