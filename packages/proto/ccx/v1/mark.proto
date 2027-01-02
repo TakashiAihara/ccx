@@ -11,14 +11,15 @@ import "google/protobuf/timestamp.proto";
 // 依頼を預かる。そのマシンの ccx-agent が取りに来て `ccx session mark` を走らせ、結果を返す。形は resume.proto と
 // 同じだが、依頼に期限は無い: マシンが止まっているあいだも残り、戻ってきたときに付く。
 service MarkService {
-  // 依頼を置く。同じ session の同じ印に、取られる前の依頼があれば、新しく作らずにそれを今の依頼に置き換える
-  // (id はそのまま、off と requested_at が変わる)。同じ内容の依頼が実行中なら、それを返す。
+  // 依頼を置く。同じ session に取られる前の依頼があり、今の依頼がそれに取って代わるなら、新しく作らずに置き換える
+  // (id はそのまま、中身と requested_at が変わる)。付ける依頼はどれにも、外す依頼は同じ印の依頼に取って代わる
+  // (archived と later は一方を付けるともう一方が外れる)。同じ内容の依頼が実行中なら、それを返す。
   rpc RequestMark(RequestMarkRequest) returns (RequestMarkResponse);
 
   // 依頼の一覧。終わっていないものが先で、その中は requested_at の新しい順。
   rpc ListMarkRequests(ListMarkRequestsRequest) returns (ListMarkRequestsResponse);
 
-  // ccx-agent が自分宛て (machine, user) の最古の依頼を 1 件取る。無ければ request は未設定。同じ session の同じ印の
+  // ccx-agent が自分宛て (machine, user) の最古の依頼を 1 件取る。無ければ request は未設定。同じ session の
   // 依頼が実行中のあいだは、次のものを渡さない (付け外しの順を保つ)。取ったまま 180 秒結果が返らない依頼は、
   // 再び取れる。取るたびに新しい claim_token が振られる。
   rpc ClaimMark(ClaimMarkRequest) returns (ClaimMarkResponse);
@@ -33,6 +34,8 @@ enum SessionMark {
   SESSION_MARK_UNSPECIFIED = 0;
   // `ccx session mark archived`。
   SESSION_MARK_ARCHIVED = 1;
+  // `ccx session mark later`。
+  SESSION_MARK_LATER = 2;
 }
 
 enum MarkOutcome {
@@ -62,12 +65,16 @@ message MarkRequest {
   string detail = 9;
   // 最後に取った ccx-agent に渡した印。FinishMark で返してもらい、取り直された後の古い結果を断る。
   string claim_token = 10;
+  // later に添える 1 行 (`--note`)。
+  string note = 11;
 }
 
 message RequestMarkRequest {
   SessionKey key = 1;
   SessionMark mark = 2;
   bool off = 3;
+  // later を付けるときだけ。制御文字と改行は入れられず、500 文字まで。
+  string note = 4;
 }
 
 message RequestMarkResponse {

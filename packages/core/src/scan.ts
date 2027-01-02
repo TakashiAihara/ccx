@@ -6,13 +6,14 @@
  * ディレクトリから導出する。複製すれば必ず同期ずれを起こすため。
  */
 
-import { readdir, readlink, realpath } from "node:fs/promises";
+import { readdir, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 import type { Config } from "./config.ts";
 import { dirIdToDate, isDirId } from "./dirid.ts";
 import { git } from "./git.ts";
+import type { Landed } from "./landed.ts";
 import {
   loadMeta,
   loadState,
@@ -21,16 +22,32 @@ import {
   type RepodirState,
 } from "./meta.ts";
 import type { RepoSpec } from "./repospec.ts";
-import { claudeHome } from "./session-state.ts";
+import { claudeHome, UUID } from "./session-state.ts";
 
 /** この時間だけ session の JSONL が更新されていなければ、生きていないとみなす */
 export const SESSION_IDLE_MS = 15 * 60 * 1000;
+
+/** どの remote ref にも無い commit を持つローカルブランチ */
+export type UnpushedBranch = {
+  branch: string;
+  /** ブランチの先の commit。landed がどの中身への答えかを示す */
+  tip: string;
+  commits: number;
+  /** 中身が上流に入っているか (#220)。走査では見ない (高い) ので無い。gc.ts の checkBranches が入れる */
+  landed?: Landed;
+};
 
 export type GitState = {
   branch: string | null;
   dirty: boolean;
   /** upstream に無い commit の数。upstream 自体が無ければ、全 commit を数えない代わりに null */
   unpushed: number | null;
+  /**
+   * unpushed に出ないローカルブランチのうち、どの remote ref にも無い commit を持つもの (#370)。
+   * 今のブランチも、unpushed が 0 なら見る (ローカルのブランチを upstream にしていると 0 になる)。
+   * 調べられなければ null
+   */
+  unpushedBranches: UnpushedBranch[] | null;
   hasUpstream: boolean;
   stashes: number;
 };
@@ -39,6 +56,11 @@ export type SessionState = {
   active: boolean;
   lastActivity: Date | null;
   transcripts: number;
+  /**
+   * 手元に transcript が残っている session の id (#371)。動いているかは問わない。数えるのは tr prune が消せる
+   * もの (<uuid>.jsonl) だけ: それ以外を数えると、push しても repodir を手放せない。調べられなければ null
+   */
+  sessionIds: string[] | null;
 };
 
 export type RepodirInfo = {
@@ -98,34 +120,108 @@ export function encodeCwd(path: string): string {
 }
 
 /**
- * その cwd の session の transcript がある場所。CLAUDE_CONFIG_DIR (#232) と ~/.claude の両方を見る:
+ * session の transcript がある場所。CLAUDE_CONFIG_DIR (#232) と ~/.claude の両方を見る:
  * ccx を叩いた shell と session とで CLAUDE_CONFIG_DIR が違っても (片方だけに設定がある等)、見る範囲を
- * 以前 (~/.claude だけ) より狭めない。それ以外の config dir (cswap の別アカウント等) で動く session は
- * 見えない。gc でそれを守るのは cwd の process (/proc を読むので Linux だけ。macOS では守られない)
+ * 以前 (~/.claude だけ) より狭めない。それ以外の config dir (cswap の別アカウント等) の session は
+ * 見えず、transcript が残っていても repodir は守られない。動いている間だけ、cwd の process が守る (/proc を
+ * 読むので Linux だけ)
  */
 export const defaultClaudeHomes = () => [...new Set([claudeHome(), join(homedir(), ".claude")])];
 
-async function sessionState(path: string, idleMs: number, homes: string[]): Promise<SessionState> {
-  const files: string[] = [];
-  for (const dir of homes.map((home) => join(home, "projects", encodeCwd(path)))) {
-    try {
-      for (const n of await readdir(dir)) if (n.endsWith(".jsonl")) files.push(join(dir, n));
-    } catch {
-      // その config dir に、この cwd の session が無い
+/** 無いのは「無い」、読めない (EACCES 等) のは「分からない」。混ぜると、残っている transcript を無いと読む */
+const isAbsent = (e: unknown) => ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
+
+/**
+ * project ディレクトリを探すときの鍵。Claude Code は英数字以外をすべて - にする (cli.js 2.1.42 で確認) ので、
+ * encodeCwd では host の port (forge:3000) や root の空白で名前が食い違う。tr pull は encodeCwd の名前で
+ * 置くので、両方を同じ鍵に寄せる
+ */
+const projectKey = (name: string) => name.replace(/[^a-zA-Z0-9]/g, "-");
+
+type ProjectDirs = {
+  /** projectKey にした cwd → その cwd か、その中の dir で動いた session の project ディレクトリ */
+  under: Map<string, string[]>;
+  /** 読めない config dir があった */
+  incomplete: boolean;
+};
+
+/**
+ * すべての config dir の projects/ を 1 度だけ読む。repodir ごとに読むと、repodir の数だけ増える。
+ * 名前から cwd は戻せない (/ も . も -) ので、- で切れる先頭部分すべてから引けるようにする。
+ * 余分に当たるのは名前が <dir-id>- で始まるものだけで、dir-id は他と重ならない
+ */
+async function projectDirs(homes: string[]): Promise<ProjectDirs> {
+  const out: ProjectDirs = { under: new Map(), incomplete: false };
+  for (const projects of homes.map((home) => join(home, "projects"))) {
+    const names = await readdir(projects).catch((e: unknown): string[] => {
+      if (!isAbsent(e)) out.incomplete = true;
+      return [];
+    });
+    for (const name of names) {
+      const key = projectKey(name);
+      for (let end = key.indexOf("-", 1); ; end = key.indexOf("-", end + 1)) {
+        const prefix = end === -1 ? key : key.slice(0, end);
+        const dirs = out.under.get(prefix);
+        if (dirs) dirs.push(join(projects, name));
+        else out.under.set(prefix, [join(projects, name)]);
+        if (end === -1) break;
+      }
     }
   }
+  return out;
+}
 
+/** paths は同じ repodir を指すパス (root が symlink を通っていると、session は実パスで記録する) */
+async function sessionState(paths: string[], idleMs: number, projects: ProjectDirs): Promise<SessionState> {
   let last: Date | null = null;
-  for (const f of files) {
-    const { mtime } = await Bun.file(f).stat();
-    if (!last || mtime > last) last = mtime;
+  let transcripts = 0;
+  let unknown = projects.incomplete;
+  const ids = new Set<string>();
+
+  for (const dir of new Set(paths.flatMap((p) => projects.under.get(projectKey(p)) ?? []))) {
+    try {
+      for (const n of await readdir(dir)) {
+        if (!n.endsWith(".jsonl")) continue;
+        // 先の無い symlink / 読む間に消えた transcript (tr prune 等) は無いものとする
+        const s = await stat(join(dir, n)).catch((e: unknown) => {
+          if (isAbsent(e)) return null;
+          throw e;
+        });
+        if (!s) continue;
+        transcripts++;
+        if (!last || s.mtime > last) last = s.mtime;
+        const id = n.slice(0, -".jsonl".length);
+        if (UUID.test(id)) ids.add(id);
+      }
+    } catch (e) {
+      if (!isAbsent(e)) unknown = true;
+    }
   }
 
   return {
     active: last !== null && Date.now() - last.getTime() < idleMs,
     lastActivity: last,
-    transcripts: files.length,
+    transcripts,
+    sessionIds: unknown ? null : [...ids].sort(),
   };
+}
+
+/** どの remote ref にも無い commit を持つローカルブランチ。skip は unpushed で数え済みのブランチ */
+async function unpushedBranches(path: string, skip: string | null): Promise<UnpushedBranch[]> {
+  // ほとんどの repodir には無い。1 回で済ませ、あるときだけブランチごとに数える
+  if (!(await git(["rev-list", "-1", "--branches", "--not", "--remotes"], path))) return [];
+
+  // refname:short は同名の tag があると heads/x になるので、全体を取って自分で削る
+  const refs = (await git(["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], path)).split("\n").filter(Boolean);
+  const out: UnpushedBranch[] = [];
+  for (const line of refs) {
+    const tip = line.slice(0, line.indexOf(" "));
+    const branch = line.slice(tip.length + " refs/heads/".length);
+    if (branch === skip) continue;
+    const commits = Number(await git(["rev-list", "--count", tip, "--not", "--remotes"], path));
+    if (commits > 0) out.push({ branch, tip, commits });
+  }
+  return out;
 }
 
 async function gitState(path: string): Promise<GitState> {
@@ -138,9 +234,9 @@ async function gitState(path: string): Promise<GitState> {
   let unpushed: number | null = null;
   let hasUpstream = false;
   try {
-    await git(["rev-parse", "--abbrev-ref", "@{upstream}"], path);
-    hasUpstream = true;
+    // upstream が無ければ失敗する。有無だけを先に聞くと、repodir ごとに git が 1 つ増える
     unpushed = Number(await git(["rev-list", "--count", "@{upstream}..HEAD"], path));
+    hasUpstream = true;
   } catch {
     // upstream が無い = 一度も push されていないブランチ。commit があるかは別に見る
     hasUpstream = false;
@@ -156,6 +252,7 @@ async function gitState(path: string): Promise<GitState> {
     branch: branch || null,
     dirty: status.trim() !== "",
     unpushed,
+    unpushedBranches: await unpushedBranches(path, unpushed ? branch : null).catch(() => null),
     hasUpstream,
     stashes: stash.trim() === "" ? 0 : stash.trim().split("\n").length,
   };
@@ -166,15 +263,15 @@ async function readOne(
   spec: RepoSpec,
   dirId: string,
   idleMs: number,
-  homes: string[],
+  projects: ProjectDirs,
   procs: (CwdProcess & { cwd: string })[],
 ): Promise<RepodirInfo> {
-  const [meta, state, g, s, real] = await Promise.all([
+  const real = await realpath(path).catch(() => path);
+  const [meta, state, g, s] = await Promise.all([
     loadMeta(path),
     loadState(path),
     gitState(path),
-    sessionState(path, idleMs, homes),
-    realpath(path).catch(() => path),
+    sessionState([path, real], idleMs, projects),
   ]);
 
   return {
@@ -191,6 +288,18 @@ async function readOne(
     // /proc の cwd は実パス。root が symlink を通っていても一致させる
     processes: procs.filter((p) => p.cwd === real || p.cwd.startsWith(`${real}/`)).map(({ pid, command }) => ({ pid, command })),
   };
+}
+
+/**
+ * 1 つの repodir を読み直す。走査から削除までの間に起きたことを拾うため。
+ * 上流に入ったという答え (landed) は、ブランチの先が動いていなければ引き継ぐ (中身が同じなので変わらない)
+ */
+export async function rereadRepodir(info: RepodirInfo): Promise<RepodirInfo> {
+  const now = await readOne(info.path, info.spec, info.dirId, SESSION_IDLE_MS, await projectDirs(defaultClaudeHomes()), await cwdProcesses());
+  for (const b of now.git.unpushedBranches ?? []) {
+    b.landed = info.git.unpushedBranches?.find((o) => o.branch === b.branch && o.tip === b.tip)?.landed;
+  }
+  return now;
 }
 
 async function subdirs(dir: string): Promise<string[]> {
@@ -238,7 +347,7 @@ export type ScanOptions = {
 /** root 配下の repodir をすべて読む。<host>/<owner>/<repo>/<dir-id> の 4 階層。 */
 export async function scanRepodirs(cfg: Config, opts: ScanOptions = {}): Promise<RepodirInfo[]> {
   const idleMs = opts.idleMs ?? SESSION_IDLE_MS;
-  const homes = opts.claudeHomes ?? defaultClaudeHomes();
+  const projects = await projectDirs(opts.claudeHomes ?? defaultClaudeHomes());
   const found: Promise<RepodirInfo>[] = [];
   const procs = await cwdProcesses(opts.procRoot);
 
@@ -251,7 +360,7 @@ export async function scanRepodirs(cfg: Config, opts: ScanOptions = {}): Promise
         for (const dirId of await subdirs(join(cfg.root, host, owner, repo))) {
           if (!isDirId(dirId)) continue;
           const path = join(cfg.root, host, owner, repo, dirId);
-          found.push(readOne(path, { host, owner, repo }, dirId, idleMs, homes, procs));
+          found.push(readOne(path, { host, owner, repo }, dirId, idleMs, projects, procs));
         }
       }
     }

@@ -38,6 +38,7 @@ so the center's events and the store name a machine the same way and a DuckDB jo
                                                          /tool-results/<name>  files the JSONL refers to
                                                          /subagents/<path>     subagent transcripts and their meta (nested: workflows/wf_<id>/…)
                                                          /workflows/<path>     Workflow runs (wf_<id>.json) and their scripts (scripts/)
+                                                         /transcript.json      a Devin CLI session's transcript, in place of transcript.jsonl (below)
                                                          /session.json         cwd, gitBranch, version, size, sha256, pushedAt
                                                          /state.json           declared state: archived, label, task, metadata, label history (#127 / #165 / #169)
                                                          /history/<ms>-<op>-<machine>.json   one object per push / pull / prune
@@ -97,6 +98,39 @@ repo's default branch — not on the session's old branch, because whatever that
 not pushed is not in the transcript either. The resumed session starts from a clean, current tree
 and reads its own history for what it was doing.
 
+## Devin CLI sessions (#349)
+
+`push`, `prune`, `search`, `ls` and `pull` take Devin CLI sessions with the same ids-or-selector
+arguments. The code is `packages/core/src/devin-transcript.ts`. What Devin keeps on the machine, under
+`$DEVIN_SESSIONS_DIR` or `${XDG_DATA_HOME:-~/.local/share}/devin`:
+
+| file | what it is | what ccx does |
+|---|---|---|
+| `cli/transcripts/<id>.json` | one JSON object per session (ATIF: `agent`, `steps`, `final_metrics`), rewritten after each turn | push, read back, delete |
+| `cli/sessions.db` | the conversation itself; Devin resumes from it | reads the session's cwd and title, never writes |
+| `cli/session_locks/<id>.lock` | held with `flock` while the session runs; the file stays afterwards | looks its inode up in `/proc/locks` to tell a running session |
+
+The transcript is stored in Devin's own form, byte for byte, as `transcript.json`; `session.json` says
+`agent: "devin"`. It differs from Claude Code's in three ways that shape the code:
+
+- **It shrinks.** After a compaction or a resume, Devin's file holds only the last stretch of the
+  conversation (measured on d1, 2026-11). When the new file lacks any step of the copy in the store, `push` keeps
+  that copy as `transcript-<sha256>.json` before it writes the new one. Kept copies are never deleted.
+- **Its id is only unique on one machine.** Two machines can each have an `aback-ring`, and they are
+  different conversations. `push` and `prune` look only at this machine's own copy, and `pull` stops
+  when several other machines have one. A Devin id is matched whole, never as a prefix (`resolveSessionId`).
+- **It is not what Devin resumes from.** `prune` deletes only the JSON, so the session still opens in
+  Devin, and `sessions.db` keeps its size. `pull` puts the JSON back where it was, for reading; it does not make the session
+  resumable on another machine.
+
+`prune` refuses a session whose lock is held, and also one it cannot tell about (no `/proc/locks` on
+macOS, no `session_locks`). `--ended` leaves those out with a line on stderr. It moves the file aside,
+looks at the lock and hashes it once more, and only then deletes it, so a turn written during the check is put back.
+
+Not covered: a session with no JSON. Devin keeps about the newest 100 files (d1, 2026-12-11: 1,389 of 1,489
+sessions had none), so older conversations are only in `sessions.db`, and what was never pushed before
+Devin dropped it cannot be searched. `stats` counts Claude Code sessions only.
+
 ## Querying
 
 ```sql
@@ -111,7 +145,7 @@ the `transcripts` view below states the sampled schema to avoid that.)
 
 With `ccx-center` as the store: `CREATE SECRET (TYPE s3, ENDPOINT '127.0.0.1:8791', URL_STYLE 'path',
 USE_SSL false, KEY_ID 'x', SECRET 'x')` — the center accepts any signature. `ccx transcript search`
-does exactly this and exposes four views for `--sql`: `transcripts` (structured; its columns are
+does exactly this and exposes five views for `--sql`: `transcripts` (structured; its columns are
 inferred from the first 32 files in path order (up to DuckDB's `sample_size` records) and then stated, so a key that only later files carry
 is absent, and a later value that does not fit the sampled type fails the query. Dates and times
 (`timestamp` too) stay strings; cast them in the query. Path order puts the
@@ -120,7 +154,10 @@ newer sessions carry can stay absent for good — read such keys from `lines` wi
 the sampled files hold no record keys (besides session_id / machine / user), building the view fails
 and points at `lines`. `union_by_name` would
 infer from every file and passed 3 GB on 1304 files before the query ran), `lines` (`json` = the raw record — what the text search reads, because the
-structured form renders every absent key as `"x":null` and a search for "null" would hit every row)
+structured form renders every absent key as `"x":null` and a search for "null" would hit every row),
+`devin_steps` (one row per step of a Devin session: `json` = the step, `file` = the copy it came from; a step
+in a kept copy and in the current one is two rows, which the text search folds into one. `lines` and
+`transcripts` hold Claude Code only)
 and `history` (`op` / `machine` / `user` / `occurred_at` from the record itself; `pushed_by_machine`
 / `pushed_by_user` from the path — the two differ for a pull), and `sessions` (one row per
 `state.json` copy, so a session pushed from two machines has two rows: `label` / `task` / `archived`
@@ -128,7 +165,8 @@ and `history` (`op` / `machine` / `user` / `occurred_at` from the record itself;
 hook last changed it), `json` raw; empty when no session has declared state; a `state.json` that is
 not valid JSON is left out rather than failing the search; `archived` is true only for a JSON
 `true`, as `pull` reads it, while `label` / `task` are the raw values). The
-text search reads `lines` and, as rows of type `ccx.state` listed first (one per session copy; a
+text search reads `lines`, `devin_steps` as rows of type `devin.user` / `devin.agent` / `devin.system` (the last ones
+listed after everything else: Devin records its rules and instructions there, so a common word hits every session), and, as rows of type `ccx.state` listed first (one per session copy; a
 search for a name should show the sessions, and with a state that has no recorded label the time is
 NULL, which would sort it behind every transcript hit), the values of `sessions` — label, task, metadata (keys too: a key
 with no value, like `done`, is its own content) and every past label, not `state.json`'s own key

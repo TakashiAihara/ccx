@@ -41,6 +41,7 @@ export function openDb(path: string): Db {
   // 数十秒) ロックを持つので、2 つ目の起動と他プロセスの書き込みは busy_timeout (5 秒) を過ぎると SQLITE_BUSY で落ちる
   db.transaction(
     (tx) => {
+      addColumns(sqlite);
       // 写しの表だけを消した DB では、残った目印を信じると目印より前の分が二度と写らない。DDL が空の表を作る前に見ておく
       const had = new Set((sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name));
       const copiedTo = (table: string, mark: Mark) => (had.has(table) ? readMark(tx, mark) : null);
@@ -59,6 +60,16 @@ export function openDb(path: string): Db {
     { behavior: "immediate" },
   );
   return db;
+}
+
+/** 古い版が作った表に、後から足した列を揃える (schema.ts の ADDED)。表がまだ無ければ ddl が今の形で作る */
+function addColumns(sqlite: Database): void {
+  for (const a of schema.ADDED) {
+    const columns = (sqlite.query(`SELECT name FROM pragma_table_info(?)`).all(a.table) as { name: string }[]).map((c) => c.name);
+    if (columns.length === 0 || columns.includes(a.column)) continue;
+    // 写しは捨てれば、下で events から作り直される
+    sqlite.exec("rebuild" in a ? `DROP TABLE ${a.table}` : `ALTER TABLE ${a.table} ADD COLUMN ${a.column} ${a.type}`);
+  }
 }
 
 /**

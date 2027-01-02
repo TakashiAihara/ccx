@@ -1,12 +1,14 @@
 import type { Command } from "commander";
 
 import {
+  assertNote,
   claudeHome,
   flagsOf,
-  isFlag,
+  isMark,
   isMetaKey,
   META_KEY_RULE,
-  FLAGS,
+  markPatch,
+  MARKS,
   loadConfig,
   localOrigin,
   hasLocalTranscript,
@@ -22,6 +24,7 @@ import {
   runningSessionIds,
   TranscriptClient,
   couldBeUuidPrefix,
+  DEVIN_SESSION_ID,
   isSessionId,
   writeDeclared,
   type DeclaredState,
@@ -37,7 +40,7 @@ import { stat } from "node:fs/promises";
 
 import { IngestService, Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 
-import { MarkRequestSchema, MarkService } from "@ccx/proto/ccx/v1/mark_pb.ts";
+import { MarkRequestSchema, MarkService, SessionMark } from "@ccx/proto/ccx/v1/mark_pb.ts";
 
 import { centerTransport, NoCenterConfigured, unreachable, type Hub } from "./fleet.ts";
 import { markRemote, tellMark } from "./mark-remote.ts";
@@ -180,6 +183,9 @@ export async function lifecycleOf(
 ): Promise<Lifecycle> {
   if (running.has(sessionId)) return "running";
   if (hasTranscript) return "ended";
+  // running と hasTranscript は Claude Code のものしか見ていない。保存先に写しがあるだけで、手元で動いている Devin の
+  // session を remote と言わない (#349)。同じ名前の別マシンの session は別の会話でもある
+  if (DEVIN_SESSION_ID.test(sessionId)) return "unknown";
   if (!store) return "unknown";
   try {
     const there = origin ? await store.inStore(sessionId, origin) : (await store.find(sessionId)) !== null;
@@ -287,8 +293,9 @@ function parseTime(v: string): number {
 
 /** `ccx session mark --machine`: leave the request on the center for that machine's ccx-agent */
 async function markElsewhere(
+  mark: SessionMark,
   ids: string[],
-  o: { machine?: string; user?: string; off?: boolean; json?: boolean },
+  o: { machine?: string; user?: string; off?: boolean; note?: string; json?: boolean },
   cfg: Awaited<ReturnType<typeof loadConfig>>,
 ): Promise<void> {
   const hub = cfg.hub;
@@ -300,7 +307,7 @@ async function markElsewhere(
   const center = createClient(MarkService, centerTransport(hub));
   const results = await Promise.allSettled(
     ids.map((id) =>
-      markRemote({ center, key: { machine: o.machine ?? me.machine, user: o.user ?? me.user, sessionId: id.toLowerCase() }, off: Boolean(o.off) }),
+      markRemote({ center, key: { machine: o.machine ?? me.machine, user: o.user ?? me.user, sessionId: id.toLowerCase() }, mark, off: Boolean(o.off), note: o.note ?? "" }),
     ),
   );
   const answered = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
@@ -323,6 +330,7 @@ const show = (id: string, lifecycle: Lifecycle, s: DeclaredState) =>
     ["session", id],
     ["lifecycle", lifecycle],
     ["flags", flagsOf(s).join(",") || "-"],
+    ["later", s.later ? [s.later.at, s.later.note].filter(Boolean).join("  ") : "-"],
     ["label", s.label || "-"],
     // 中身 (いつ何に変えたか) は --json と `ccx tr search`
     ["label history", s.labelHistory.length ? `${s.labelHistory.length} entries` : "-"],
@@ -338,22 +346,26 @@ const MANY_IDS = "full ids or unique prefixes, one or more (default: this sessio
 export function registerSessionState(session: Command): void {
   session
     .command("mark")
-    .description(`Declare a flag on a session: ${FLAGS.join(" | ")} (--off to clear)`)
-    .argument("<flag>", FLAGS.join(" | "))
+    .description(`Declare a mark on a session: ${MARKS.join(" | ")} (--off to clear; setting archived clears later, and the other way round)`)
+    .argument("<mark>", MARKS.join(" | "))
     .argument("[session-id...]", MANY_IDS)
-    .option("--off", "clear the flag instead of setting it")
-    .option("-m, --machine <name>", "have that machine's ccx-agent set it there, through the center; it waits there while the machine is away (archived only, full ids)")
+    .option("--off", "clear the mark instead of setting it")
+    .option("--note <text>", "with later: what to do next, in one line")
+    .option("-m, --machine <name>", "have that machine's ccx-agent set it there, through the center; it waits there while the machine is away (archived and later only, full ids)")
     .option("-u, --user <name>", "have that user's ccx-agent set it, through the center (with -m, or alone on this machine)")
     .option("--if-unused-since <time>", "set it only if the session is not running here and its transcript has not changed since (what ccx-agent passes for a request from elsewhere)", parseTime)
     .option("--json", "print the resulting state as JSON (an array when several ids are given)")
-    .action(async (flag: string, ids: string[], o) => {
-      if (!isFlag(flag)) throw new Error(`unknown flag ${flag}; one of ${FLAGS.join(", ")}`);
+    .action(async (mark: string, ids: string[], o) => {
+      if (!isMark(mark)) throw new Error(`unknown mark ${mark}; one of ${MARKS.join(", ")}`);
+      if (o.note !== undefined && (mark !== "later" || o.off)) throw new Error("--note goes with setting later");
+      // Said here also for another machine: a refusal by the center would read as a center that did not answer
+      if (o.note !== undefined) assertNote(o.note);
       if (o.machine || o.user) {
         const cfg = await loadConfig();
         if (isRemote({ machine: o.machine, user: o.user }, localOrigin(cfg.machine))) {
-          if (flag !== "archived") throw new Error(`only archived can be set on another machine, not ${flag}`);
+          if (mark === "pinned") throw new Error("only archived and later can be set on another machine, not pinned");
           if (o.ifUnusedSince !== undefined) throw new Error("--if-unused-since is for this machine's sessions; a request to another machine already carries its time");
-          return markElsewhere(ids, o, cfg);
+          return markElsewhere(mark === "later" ? SessionMark.LATER : SessionMark.ARCHIVED, ids, o, cfg);
         }
       }
       await writeEach(
@@ -361,9 +373,9 @@ export function registerSessionState(session: Command): void {
         Boolean(o.json),
         async (id, home) => {
           if (o.ifUnusedSince !== undefined) await refuseIfUsedSince(id, home, o.ifUnusedSince);
-          return writeDeclared(id, { [flag]: !o.off }, home);
+          return writeDeclared(id, markPatch(mark, !o.off, o.note), home);
         },
-        (id) => `${flag} ${o.off ? "off" : "on"}  ${id}`,
+        (id) => `${mark} ${o.off ? "off" : "on"}  ${id}`,
       );
     });
 

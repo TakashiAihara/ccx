@@ -9,6 +9,7 @@ import type { Db } from "./db/open.ts";
 import { markRequests } from "./db/schema.ts";
 import { agentKindOf } from "./digest.ts";
 import { capDetail, wakeAgent } from "./resume.ts";
+import { isNote } from "./state.ts";
 
 /**
  * mark.proto の実装 (docs/design/session-state.md「Marking a session on another machine」)。人が置いた印の依頼を、その
@@ -46,6 +47,7 @@ function toRequest(r: Row): MarkRequest {
     outcome: r.outcome as MarkOutcome,
     detail: r.detail,
     claimToken: r.claimToken,
+    note: r.note,
   };
 }
 
@@ -66,22 +68,26 @@ export function markImpl(db: Db, now: () => number, agentToken?: string): Servic
       if (!key?.machine || !key.user) throw invalid("key.machine and key.user are required");
       const sessionId = key.sessionId.toLowerCase();
       if (agentKindOf(sessionId) === AgentKind.UNSPECIFIED) throw invalid(`key.session_id is not a session id: ${key.sessionId}`);
-      if (req.mark !== SessionMark.ARCHIVED) throw invalid(`mark is not one that can be asked for: ${req.mark}`);
+      if (req.mark !== SessionMark.ARCHIVED && req.mark !== SessionMark.LATER) throw invalid(`mark is not one that can be asked for: ${req.mark}`);
+      if (req.note !== "" && (req.mark !== SessionMark.LATER || req.off)) throw invalid("note goes with setting later");
+      if (!isNote(req.note)) throw invalid("note is one line of at most 500 characters");
       const nowMs = now();
 
       // 探してから書くまでに、別のプロセスの依頼が割り込まないようにする (resume.ts と同じ)
       const { request, waiting } = db.transaction(
         (tx) => {
-          const last = unfinished(tx, key.machine, key.user, eq(markRequests.sessionId, sessionId), eq(markRequests.mark, req.mark)).at(-1);
+          const last = unfinished(tx, key.machine, key.user, eq(markRequests.sessionId, sessionId)).at(-1);
           if (last && running(last, nowMs)) {
             // 実行中のものと同じ内容なら足さない。逆なら、それが終わった後に渡す依頼として下で足す
             // claim_token は取った agent だけが知っていればよい
-            if (last.off === req.off) return { request: { ...toRequest(last), claimToken: "" }, waiting: false };
-          } else if (last) {
+            if (last.mark === req.mark && last.off === req.off && last.note === req.note) return { request: { ...toRequest(last), claimToken: "" }, waiting: false };
+          } else if (last && (!req.off || last.mark === req.mark)) {
+            // 付ける依頼は前のどの印にも取って代わる (archived と later は一方しか付かない)。外す依頼が消してよいのは同じ印の
+            // 依頼だけ: 待っている「終わり」は、「あとで」を外しても残る
             // まだ付いていない依頼は、後から言われたほうだけを残す。requested_at も今にする: 前に置いてから今までに
             // 使われた session でも、今また「終わり」と言われたなら付ける。その前の依頼が実行中で内容が同じでも、こちらは
             // 消さない: 実行中のほうは前の時刻で断られるかもしれず、2 度付けても困らない
-            const next = { off: req.off, requestedAtMs: nowMs, claimedAtMs: null, claimToken: "" };
+            const next = { mark: req.mark, off: req.off, note: req.note, requestedAtMs: nowMs, claimedAtMs: null, claimToken: "" };
             tx.update(markRequests).set(next).where(eq(markRequests.id, last.id)).run();
             return { request: toRequest({ ...last, ...next }), waiting: true };
           }
@@ -98,6 +104,7 @@ export function markImpl(db: Db, now: () => number, agentToken?: string): Servic
             outcome: MarkOutcome.UNSPECIFIED,
             detail: "",
             claimToken: "",
+            note: req.note,
           };
           tx.insert(markRequests).values(row).run();
           return { request: toRequest(row), waiting: true };
@@ -139,9 +146,8 @@ export function markImpl(db: Db, now: () => number, agentToken?: string): Servic
       const claimed = db.transaction(
         (tx) => {
           const rows = unfinished(tx, req.machine, req.user);
-          const what = (r: Row) => `${r.sessionId} ${r.mark}`;
-          const busy = new Set(rows.filter((r) => running(r, nowMs)).map(what));
-          const row = rows.find((r) => !busy.has(what(r)));
+          const busy = new Set(rows.filter((r) => running(r, nowMs)).map((r) => r.sessionId));
+          const row = rows.find((r) => !busy.has(r.sessionId));
           if (!row) return undefined;
           const next = { claimedAtMs: nowMs, claimToken: Bun.randomUUIDv7() };
           tx.update(markRequests).set(next).where(eq(markRequests.id, row.id)).run();

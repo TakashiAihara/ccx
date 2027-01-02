@@ -46,12 +46,13 @@ const (
 
 // MarkServiceClient is a client for the ccx.v1.MarkService service.
 type MarkServiceClient interface {
-	// 依頼を置く。同じ session の同じ印に、取られる前の依頼があれば、新しく作らずにそれを今の依頼に置き換える
-	// (id はそのまま、off と requested_at が変わる)。同じ内容の依頼が実行中なら、それを返す。
+	// 依頼を置く。同じ session に取られる前の依頼があり、今の依頼がそれに取って代わるなら、新しく作らずに置き換える
+	// (id はそのまま、中身と requested_at が変わる)。付ける依頼はどれにも、外す依頼は同じ印の依頼に取って代わる
+	// (archived と later は一方を付けるともう一方が外れる)。同じ内容の依頼が実行中なら、それを返す。
 	RequestMark(context.Context, *connect.Request[v1.RequestMarkRequest]) (*connect.Response[v1.RequestMarkResponse], error)
 	// 依頼の一覧。終わっていないものが先で、その中は requested_at の新しい順。
 	ListMarkRequests(context.Context, *connect.Request[v1.ListMarkRequestsRequest]) (*connect.Response[v1.ListMarkRequestsResponse], error)
-	// ccx-agent が自分宛て (machine, user) の最古の依頼を 1 件取る。無ければ request は未設定。同じ session の同じ印の
+	// ccx-agent が自分宛て (machine, user) の最古の依頼を 1 件取る。無ければ request は未設定。同じ session の
 	// 依頼が実行中のあいだは、次のものを渡さない (付け外しの順を保つ)。取ったまま 180 秒結果が返らない依頼は、
 	// 再び取れる。取るたびに新しい claim_token が振られる。
 	ClaimMark(context.Context, *connect.Request[v1.ClaimMarkRequest]) (*connect.Response[v1.ClaimMarkResponse], error)
@@ -128,12 +129,13 @@ func (c *markServiceClient) FinishMark(ctx context.Context, req *connect.Request
 
 // MarkServiceHandler is an implementation of the ccx.v1.MarkService service.
 type MarkServiceHandler interface {
-	// 依頼を置く。同じ session の同じ印に、取られる前の依頼があれば、新しく作らずにそれを今の依頼に置き換える
-	// (id はそのまま、off と requested_at が変わる)。同じ内容の依頼が実行中なら、それを返す。
+	// 依頼を置く。同じ session に取られる前の依頼があり、今の依頼がそれに取って代わるなら、新しく作らずに置き換える
+	// (id はそのまま、中身と requested_at が変わる)。付ける依頼はどれにも、外す依頼は同じ印の依頼に取って代わる
+	// (archived と later は一方を付けるともう一方が外れる)。同じ内容の依頼が実行中なら、それを返す。
 	RequestMark(context.Context, *connect.Request[v1.RequestMarkRequest]) (*connect.Response[v1.RequestMarkResponse], error)
 	// 依頼の一覧。終わっていないものが先で、その中は requested_at の新しい順。
 	ListMarkRequests(context.Context, *connect.Request[v1.ListMarkRequestsRequest]) (*connect.Response[v1.ListMarkRequestsResponse], error)
-	// ccx-agent が自分宛て (machine, user) の最古の依頼を 1 件取る。無ければ request は未設定。同じ session の同じ印の
+	// ccx-agent が自分宛て (machine, user) の最古の依頼を 1 件取る。無ければ request は未設定。同じ session の
 	// 依頼が実行中のあいだは、次のものを渡さない (付け外しの順を保つ)。取ったまま 180 秒結果が返らない依頼は、
 	// 再び取れる。取るたびに新しい claim_token が振られる。
 	ClaimMark(context.Context, *connect.Request[v1.ClaimMarkRequest]) (*connect.Response[v1.ClaimMarkResponse], error)

@@ -11,6 +11,7 @@ const PAGE = 50;
 
 export const TABS = [
   { id: "unsorted", name: "未整理", view: SessionView.UNSORTED, empty: "未整理のセッションはありません" },
+  { id: "later", name: "あとで", view: SessionView.LATER, empty: "「あとで」に入れたセッションはありません" },
   { id: "running", name: "動作中", view: SessionView.RUNNING, empty: "動いているセッションはありません" },
   { id: "done", name: "終わり", view: SessionView.DONE, empty: "終わりにしたセッションはありません" },
 ] as const;
@@ -59,7 +60,8 @@ function Row({ s, tab }: { s: Session; tab: Tab }) {
   const now = Date.now();
   const d = s.digest;
   const when = d?.lastTalked ?? s.lastSeen;
-  const facts = [d ? `${d.turns} 往復` : "", placeOf(s.cwd), s.state?.task].filter(Boolean);
+  const later = tab.view === SessionView.LATER ? s.state : undefined;
+  const facts = [later ? `${ago(later.laterAt, now)}に「あとで」` : "", d ? `${d.turns} 往復` : "", placeOf(s.cwd), s.state?.task].filter(Boolean);
   return (
     <li className="row">
       <div className="head">
@@ -70,20 +72,23 @@ function Row({ s, tab }: { s: Session; tab: Tab }) {
           {ago(when, now)} · {s.key?.machine} · {agentOf(s.key)}
         </span>
       </div>
+      {later?.laterNote && <Line name="次にやる" text={later.laterNote} />}
       {s.state?.label && d?.firstPrompt && <Line name="頼んだこと" text={d.firstPrompt} />}
       {d?.lastReply && <Line name="最後の返答" text={d.lastReply} />}
       <div className="foot">
         <span className="quiet facts">{facts.join(" · ")}</span>
         {tab.id !== "running" && (
           <span className="acts">
-            {tab.id === "unsorted" && (
+            {tab.id !== "done" && (
               <button type="button" className="main" disabled={!a.canOpen} onClick={a.open}>
                 続きを開く
               </button>
             )}
-            <button type="button" disabled={a.busy} onClick={a.toggleMark}>
-              {a.mark.label}
-            </button>
+            {a.marks.map((m) => (
+              <button key={m.label} type="button" disabled={a.busy} onClick={() => a.mark(m)}>
+                {m.label}
+              </button>
+            ))}
           </span>
         )}
       </div>

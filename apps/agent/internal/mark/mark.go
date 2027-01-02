@@ -160,16 +160,24 @@ func (m *Mark) apply(ctx context.Context, req *ccxv1.MarkRequest) (bool, string)
 	if !api.ValidSessionID(id) {
 		return false, fmt.Sprintf("%q is not a session id", id)
 	}
-	if req.GetMark() != ccxv1.SessionMark_SESSION_MARK_ARCHIVED {
+	name, ok := map[ccxv1.SessionMark]string{
+		ccxv1.SessionMark_SESSION_MARK_ARCHIVED: "archived",
+		ccxv1.SessionMark_SESSION_MARK_LATER:    "later",
+	}[req.GetMark()]
+	if !ok {
 		return false, fmt.Sprintf("this ccx-agent does not know the mark %v", req.GetMark())
 	}
-	args := []string{"session", "mark", "archived", id}
+	args := []string{"session", "mark", name, id}
 	if req.GetOff() {
 		args = append(args, "--off")
 	} else {
 		// The request may have waited for days. Someone who opened the session here
-		// since then has not said that it is over.
+		// since then has not said that it is over, or left for later.
 		args = append(args, "--if-unused-since", req.GetRequestedAt().AsTime().Format(time.RFC3339Nano))
+		if n := req.GetNote(); n != "" {
+			// One argument, so that a note starting with a dash is not read as an option.
+			args = append(args, "--note="+n)
+		}
 	}
 	return m.Exec(ctx, m.Home(id), args...)
 }

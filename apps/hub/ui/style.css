@@ -48,7 +48,7 @@ nav a[aria-current] { border-color: var(--accent); font-weight: 600; }
 .text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; min-width: 0; }
 .foot { display: flex; justify-content: space-between; gap: 8px 16px; align-items: end; margin-top: 8px; }
 .facts { overflow-wrap: anywhere; min-width: 0; }
-.acts { display: flex; gap: 8px; flex: none; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; flex: none; }
 .note { font-size: 13px; color: var(--quiet); overflow-wrap: anywhere; margin: 6px 0 0; }
 .more { display: flex; gap: 12px; align-items: center; margin: 14px 0; }
 footer { margin: 28px 0 8px; font-size: 13px; }
@@ -59,6 +59,10 @@ aside { background: var(--card); border: 1px solid var(--line); border-radius: 8
 dl { margin: 0 0 12px; display: grid; gap: 8px; }
 dt { color: var(--quiet); font-size: 13px; }
 dd { margin: 0; overflow-wrap: anywhere; }
+.later { display: grid; gap: 6px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.later label { display: grid; gap: 4px; font-size: 13px; color: var(--quiet); }
+.later input { font-size: 15px; color: var(--fg); }
+.later button { justify-self: start; }
 .turns { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
 .turns .fold { margin-bottom: 16px; }
 .say { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
@@ -71,6 +75,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 640px) {
   main { padding: 12px; }
+  nav { gap: 0; }
+  nav a { padding: 8px 9px; }
   .head, .foot { flex-direction: column; align-items: stretch; }
   .line { flex-direction: column; gap: 0; }
   .key { flex: none; line-height: 1.5; }

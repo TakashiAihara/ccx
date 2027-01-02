@@ -162,10 +162,51 @@ describe("宣言状態の写し (session_state) の作り直し", () => {
       // session_id の無い印は ingest が写さない。作り直しも同じ
       ingest(a, [seen("s"), state("s", { label: "x" }), ev({ state: { label: "nobody" } }, { producer: 2 })]);
       const copy = (d: Db) => d.$client.query("SELECT session_id, label FROM session_state ORDER BY session_id").all();
-      a.$client.exec("INSERT INTO session_state SELECT machine, os_user, 'ghost', rev, archived, label, task, role, metadata FROM session_state; UPDATE session_state SET rev = 99, label = 'stale'; DELETE FROM session_state_mark");
+      a.$client.exec("INSERT INTO session_state SELECT machine, os_user, 'ghost', rev, archived, label, task, role, metadata, later_at_ms, later_note FROM session_state; UPDATE session_state SET rev = 99, label = 'stale'; DELETE FROM session_state_mark");
       a.$client.close();
       const b = openDb(path);
       expect(copy(b)).toEqual([{ session_id: "s", label: "x" }]);
+      b.$client.close();
+    });
+  });
+
+  test("later と最後に頼んだ時刻を知らない版の DB でも、その分を events から作り直し、待っている依頼は残す", () => {
+    withFile((path) => {
+      const a = openDb(path);
+      ingest(a, [
+        ev({ session_id: "s", hook_event_name: "UserPromptSubmit", prompt: "q" }),
+        state("s", { label: "x", later: { at: new Date(NOW).toISOString(), note: "next" } }),
+      ]);
+      // その版の表の形に戻す。写しは later を知らずに作られている
+      a.$client.exec(`
+        ALTER TABLE session_digest DROP COLUMN last_prompt_ms;
+        ALTER TABLE session_state DROP COLUMN later_at_ms;
+        ALTER TABLE session_state DROP COLUMN later_note;
+        INSERT INTO mark_requests (id, machine, os_user, session_id, mark, off, requested_at_ms) VALUES ('r', 'm1', 'dev', 's', 1, 0, 5);
+        ALTER TABLE mark_requests DROP COLUMN note;
+      `);
+      a.$client.close();
+      const b = openDb(path);
+      expect(listSessions(b, { limit: 9, nowMs: NOW })[0]).toMatchObject({ view: "later", state: { label: "x", later: { atMs: NOW, note: "next" } }, digest: { turns: 1 } });
+      expect(b.$client.query("SELECT id, note FROM mark_requests").all()).toEqual([{ id: "r", note: "" }]);
+      b.$client.close();
+    });
+  });
+
+  test("ccx-agent が止まっていた間の prompt は、後で届いても、その後に付けた later を消さない", () => {
+    withFile((path) => {
+      const a = openDb(path);
+      const hex = (NOW - 2_000).toString(16).padStart(12, "0");
+      const late = { ...ev({ session_id: "s", hook_event_name: "UserPromptSubmit", prompt: "q" }), eventId: `${hex.slice(0, 8)}-${hex.slice(8)}-7000-8000-000000000001`, receivedAtMs: NOW };
+      ingest(a, [state("s", { later: { at: new Date(NOW - 1_000).toISOString(), note: "" } }), late]);
+      const view = (db: Db) => listSessions(db, { limit: 9, nowMs: NOW })[0]!.view;
+      expect(view(a)).toBe("later");
+      a.$client.exec("DELETE FROM session_digest; DELETE FROM session_digest_mark");
+      a.$client.close();
+      const b = openDb(path);
+      expect(view(b)).toBe("later");
+      ingest(b, [ev({ session_id: "s", hook_event_name: "UserPromptSubmit", prompt: "go on" }, { receivedAtMs: NOW })]);
+      expect(view(b)).toBe("unsorted");
       b.$client.close();
     });
   });

@@ -74,12 +74,22 @@ type HookEvent = {
   machine: string;
   user: string;
   sessionId: string;
+  eventId: string;
   receivedAtMs: number;
   seq: number;
   hookEventName: string;
   prompt: string;
   lastAssistantMessage: string;
 };
+
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7/;
+/**
+ * hook が動いた時刻。received_at は ccx-agent が受け取った時刻なので、agent が止まっていた間の event では、後で拾われた時刻に
+ * なる。event の id は hook がその場で作る UUIDv7 で、先頭 48 bit がその時刻
+ */
+function hookAtMs(e: HookEvent): number {
+  return UUID_V7.test(e.eventId) ? Math.min(e.receivedAtMs, parseInt(e.eventId.slice(0, 8) + e.eventId.slice(9, 13), 16)) : e.receivedAtMs;
+}
 
 /**
  * 新しく入った hook の event 1 件を session_digest に足す。届く順は時刻順と限らない (spool の再送) ので、
@@ -93,14 +103,15 @@ export function digest(tx: Pick<Db, "run">, e: HookEvent): void {
   if (talk.kind === "prompt") {
     const earlier = sql`(first_prompt_ms IS NULL OR (excluded.first_prompt_ms, excluded.first_prompt_seq) < (first_prompt_ms, first_prompt_seq))`;
     tx.run(sql`
-      INSERT INTO session_digest (machine, os_user, agent, session_id, turns, first_prompt, first_prompt_ms, first_prompt_seq, last_reply, last_talked_ms)
-      VALUES (${key}, 1, ${text}, ${e.receivedAtMs}, ${e.seq}, '', ${e.receivedAtMs})
+      INSERT INTO session_digest (machine, os_user, agent, session_id, turns, first_prompt, first_prompt_ms, first_prompt_seq, last_reply, last_talked_ms, last_prompt_ms)
+      VALUES (${key}, 1, ${text}, ${e.receivedAtMs}, ${e.seq}, '', ${e.receivedAtMs}, ${hookAtMs(e)})
       ON CONFLICT (machine, os_user, agent, session_id) DO UPDATE SET
         turns = turns + 1,
         first_prompt = CASE WHEN ${earlier} THEN excluded.first_prompt ELSE first_prompt END,
         first_prompt_ms = CASE WHEN ${earlier} THEN excluded.first_prompt_ms ELSE first_prompt_ms END,
         first_prompt_seq = CASE WHEN ${earlier} THEN excluded.first_prompt_seq ELSE first_prompt_seq END,
-        last_talked_ms = max(last_talked_ms, excluded.last_talked_ms)
+        last_talked_ms = max(last_talked_ms, excluded.last_talked_ms),
+        last_prompt_ms = max(coalesce(last_prompt_ms, 0), excluded.last_prompt_ms)
     `);
     return;
   }
@@ -131,13 +142,13 @@ export function buildSessionDigest(sqlite: Database, tx: Pick<Db, "run">, keys?:
   sqlite.prepare(`DELETE FROM session_digest WHERE 1 ${only}`).run(...args);
   const rows = sqlite
     .prepare(
-      `SELECT machine, os_user, seq, received_at_ms, payload FROM events
+      `SELECT event_id, machine, os_user, seq, received_at_ms, payload FROM events
        WHERE ${hook} IN ('UserPromptSubmit', 'Stop') AND producer = ${Producer.CLAUDE_CODE_HOOK} AND session_id != '' ${only}`,
     )
-    .iterate(...args) as Iterable<{ machine: string; os_user: string; seq: number; received_at_ms: number; payload: Uint8Array }>;
+    .iterate(...args) as Iterable<{ event_id: string; machine: string; os_user: string; seq: number; received_at_ms: number; payload: Uint8Array }>;
   for (const r of rows) {
     const d = derive(r.payload);
     // 派生列でなく payload から読み直した id を使うので、読めない payload はここで落ちる
-    if (d.sessionId !== "") digest(tx, { ...d, machine: r.machine, user: r.os_user, seq: r.seq, receivedAtMs: r.received_at_ms });
+    if (d.sessionId !== "") digest(tx, { ...d, eventId: r.event_id, machine: r.machine, user: r.os_user, seq: r.seq, receivedAtMs: r.received_at_ms });
   }
 }

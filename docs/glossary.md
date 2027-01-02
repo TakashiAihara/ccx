@@ -31,7 +31,8 @@ believed.
 ## Sessions
 
 - **session** — one Claude Code conversation, identified by its UUID; its transcript is
-  `~/.claude/projects/<encoded cwd>/<id>.jsonl`.
+  `~/.claude/projects/<encoded cwd>/<id>.jsonl`. A Devin CLI session, named by two words, is one too where
+  a command says it takes them (declared state, `ccx transcript`).
 - **lifecycle** — the observed state of a session: `running` / `ended` / `remote` / `unknown`
   (`Lifecycle` in `packages/core/src/session-state.ts`). Derived, never written.
 - **declared state** — what a person or the session recorded about it: the flags `archived` and `pinned`, a

@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ccx/v1/mark.proto.
  */
 export const file_ccx_v1_mark: GenFile = /*@__PURE__*/
-  fileDesc("ChFjY3gvdjEvbWFyay5wcm90bxIGY2N4LnYxIsgCCgtNYXJrUmVxdWVzdBIKCgJpZBgBIAEoCRIfCgNrZXkYAiABKAsyEi5jY3gudjEuU2Vzc2lvbktleRIhCgRtYXJrGAMgASgOMhMuY2N4LnYxLlNlc3Npb25NYXJrEgsKA29mZhgEIAEoCBIwCgxyZXF1ZXN0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNsYWltZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2ZpbmlzaGVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIkCgdvdXRjb21lGAggASgOMhMuY2N4LnYxLk1hcmtPdXRjb21lEg4KBmRldGFpbBgJIAEoCRITCgtjbGFpbV90b2tlbhgKIAEoCSJlChJSZXF1ZXN0TWFya1JlcXVlc3QSHwoDa2V5GAEgASgLMhIuY2N4LnYxLlNlc3Npb25LZXkSIQoEbWFyaxgCIAEoDjITLmNjeC52MS5TZXNzaW9uTWFyaxILCgNvZmYYAyABKAgiOwoTUmVxdWVzdE1hcmtSZXNwb25zZRIkCgdyZXF1ZXN0GAEgASgLMhMuY2N4LnYxLk1hcmtSZXF1ZXN0IlsKF0xpc3RNYXJrUmVxdWVzdHNSZXF1ZXN0Eg8KB21hY2hpbmUYASABKAkSDAoEdXNlchgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEg0KBWxpbWl0GAQgASgNIkEKGExpc3RNYXJrUmVxdWVzdHNSZXNwb25zZRIlCghyZXF1ZXN0cxgBIAMoCzITLmNjeC52MS5NYXJrUmVxdWVzdCIxChBDbGFpbU1hcmtSZXF1ZXN0Eg8KB21hY2hpbmUYASABKAkSDAoEdXNlchgCIAEoCSI5ChFDbGFpbU1hcmtSZXNwb25zZRIkCgdyZXF1ZXN0GAEgASgLMhMuY2N4LnYxLk1hcmtSZXF1ZXN0ImoKEUZpbmlzaE1hcmtSZXF1ZXN0EgoKAmlkGAEgASgJEiQKB291dGNvbWUYAiABKA4yEy5jY3gudjEuTWFya091dGNvbWUSDgoGZGV0YWlsGAMgASgJEhMKC2NsYWltX3Rva2VuGAQgASgJIjoKEkZpbmlzaE1hcmtSZXNwb25zZRIkCgdyZXF1ZXN0GAEgASgLMhMuY2N4LnYxLk1hcmtSZXF1ZXN0KkYKC1Nlc3Npb25NYXJrEhwKGFNFU1NJT05fTUFSS19VTlNQRUNJRklFRBAAEhkKFVNFU1NJT05fTUFSS19BUkNISVZFRBABKlsKC01hcmtPdXRjb21lEhwKGE1BUktfT1VUQ09NRV9VTlNQRUNJRklFRBAAEhUKEU1BUktfT1VUQ09NRV9ET05FEAESFwoTTUFSS19PVVRDT01FX0ZBSUxFRBACMrMCCgtNYXJrU2VydmljZRJGCgtSZXF1ZXN0TWFyaxIaLmNjeC52MS5SZXF1ZXN0TWFya1JlcXVlc3QaGy5jY3gudjEuUmVxdWVzdE1hcmtSZXNwb25zZRJVChBMaXN0TWFya1JlcXVlc3RzEh8uY2N4LnYxLkxpc3RNYXJrUmVxdWVzdHNSZXF1ZXN0GiAuY2N4LnYxLkxpc3RNYXJrUmVxdWVzdHNSZXNwb25zZRJACglDbGFpbU1hcmsSGC5jY3gudjEuQ2xhaW1NYXJrUmVxdWVzdBoZLmNjeC52MS5DbGFpbU1hcmtSZXNwb25zZRJDCgpGaW5pc2hNYXJrEhkuY2N4LnYxLkZpbmlzaE1hcmtSZXF1ZXN0GhouY2N4LnYxLkZpbmlzaE1hcmtSZXNwb25zZWIGcHJvdG8z", [file_ccx_v1_fleet, file_google_protobuf_timestamp]);
+  fileDesc("ChFjY3gvdjEvbWFyay5wcm90bxIGY2N4LnYxItYCCgtNYXJrUmVxdWVzdBIKCgJpZBgBIAEoCRIfCgNrZXkYAiABKAsyEi5jY3gudjEuU2Vzc2lvbktleRIhCgRtYXJrGAMgASgOMhMuY2N4LnYxLlNlc3Npb25NYXJrEgsKA29mZhgEIAEoCBIwCgxyZXF1ZXN0ZWRfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNsYWltZWRfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2ZpbmlzaGVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIkCgdvdXRjb21lGAggASgOMhMuY2N4LnYxLk1hcmtPdXRjb21lEg4KBmRldGFpbBgJIAEoCRITCgtjbGFpbV90b2tlbhgKIAEoCRIMCgRub3RlGAsgASgJInMKElJlcXVlc3RNYXJrUmVxdWVzdBIfCgNrZXkYASABKAsyEi5jY3gudjEuU2Vzc2lvbktleRIhCgRtYXJrGAIgASgOMhMuY2N4LnYxLlNlc3Npb25NYXJrEgsKA29mZhgDIAEoCBIMCgRub3RlGAQgASgJIjsKE1JlcXVlc3RNYXJrUmVzcG9uc2USJAoHcmVxdWVzdBgBIAEoCzITLmNjeC52MS5NYXJrUmVxdWVzdCJbChdMaXN0TWFya1JlcXVlc3RzUmVxdWVzdBIPCgdtYWNoaW5lGAEgASgJEgwKBHVzZXIYAiABKAkSEgoKc2Vzc2lvbl9pZBgDIAEoCRINCgVsaW1pdBgEIAEoDSJBChhMaXN0TWFya1JlcXVlc3RzUmVzcG9uc2USJQoIcmVxdWVzdHMYASADKAsyEy5jY3gudjEuTWFya1JlcXVlc3QiMQoQQ2xhaW1NYXJrUmVxdWVzdBIPCgdtYWNoaW5lGAEgASgJEgwKBHVzZXIYAiABKAkiOQoRQ2xhaW1NYXJrUmVzcG9uc2USJAoHcmVxdWVzdBgBIAEoCzITLmNjeC52MS5NYXJrUmVxdWVzdCJqChFGaW5pc2hNYXJrUmVxdWVzdBIKCgJpZBgBIAEoCRIkCgdvdXRjb21lGAIgASgOMhMuY2N4LnYxLk1hcmtPdXRjb21lEg4KBmRldGFpbBgDIAEoCRITCgtjbGFpbV90b2tlbhgEIAEoCSI6ChJGaW5pc2hNYXJrUmVzcG9uc2USJAoHcmVxdWVzdBgBIAEoCzITLmNjeC52MS5NYXJrUmVxdWVzdCpeCgtTZXNzaW9uTWFyaxIcChhTRVNTSU9OX01BUktfVU5TUEVDSUZJRUQQABIZChVTRVNTSU9OX01BUktfQVJDSElWRUQQARIWChJTRVNTSU9OX01BUktfTEFURVIQAipbCgtNYXJrT3V0Y29tZRIcChhNQVJLX09VVENPTUVfVU5TUEVDSUZJRUQQABIVChFNQVJLX09VVENPTUVfRE9ORRABEhcKE01BUktfT1VUQ09NRV9GQUlMRUQQAjKzAgoLTWFya1NlcnZpY2USRgoLUmVxdWVzdE1hcmsSGi5jY3gudjEuUmVxdWVzdE1hcmtSZXF1ZXN0GhsuY2N4LnYxLlJlcXVlc3RNYXJrUmVzcG9uc2USVQoQTGlzdE1hcmtSZXF1ZXN0cxIfLmNjeC52MS5MaXN0TWFya1JlcXVlc3RzUmVxdWVzdBogLmNjeC52MS5MaXN0TWFya1JlcXVlc3RzUmVzcG9uc2USQAoJQ2xhaW1NYXJrEhguY2N4LnYxLkNsYWltTWFya1JlcXVlc3QaGS5jY3gudjEuQ2xhaW1NYXJrUmVzcG9uc2USQwoKRmluaXNoTWFyaxIZLmNjeC52MS5GaW5pc2hNYXJrUmVxdWVzdBoaLmNjeC52MS5GaW5pc2hNYXJrUmVzcG9uc2ViBnByb3RvMw", [file_ccx_v1_fleet, file_google_protobuf_timestamp]);
 
 /**
  * @generated from message ccx.v1.MarkRequest
@@ -83,6 +83,13 @@ export type MarkRequest = Message<"ccx.v1.MarkRequest"> & {
    * @generated from field: string claim_token = 10;
    */
   claimToken: string;
+
+  /**
+   * later に添える 1 行 (`--note`)。
+   *
+   * @generated from field: string note = 11;
+   */
+  note: string;
 };
 
 /**
@@ -110,6 +117,13 @@ export type RequestMarkRequest = Message<"ccx.v1.RequestMarkRequest"> & {
    * @generated from field: bool off = 3;
    */
   off: boolean;
+
+  /**
+   * later を付けるときだけ。制御文字と改行は入れられず、500 文字まで。
+   *
+   * @generated from field: string note = 4;
+   */
+  note: string;
 };
 
 /**
@@ -300,6 +314,13 @@ export enum SessionMark {
    * @generated from enum value: SESSION_MARK_ARCHIVED = 1;
    */
   ARCHIVED = 1,
+
+  /**
+   * `ccx session mark later`。
+   *
+   * @generated from enum value: SESSION_MARK_LATER = 2;
+   */
+  LATER = 2,
 }
 
 /**
@@ -349,8 +370,9 @@ export const MarkOutcomeSchema: GenEnum<MarkOutcome> = /*@__PURE__*/
  */
 export const MarkService: GenService<{
   /**
-   * 依頼を置く。同じ session の同じ印に、取られる前の依頼があれば、新しく作らずにそれを今の依頼に置き換える
-   * (id はそのまま、off と requested_at が変わる)。同じ内容の依頼が実行中なら、それを返す。
+   * 依頼を置く。同じ session に取られる前の依頼があり、今の依頼がそれに取って代わるなら、新しく作らずに置き換える
+   * (id はそのまま、中身と requested_at が変わる)。付ける依頼はどれにも、外す依頼は同じ印の依頼に取って代わる
+   * (archived と later は一方を付けるともう一方が外れる)。同じ内容の依頼が実行中なら、それを返す。
    *
    * @generated from rpc ccx.v1.MarkService.RequestMark
    */
@@ -370,7 +392,7 @@ export const MarkService: GenService<{
     output: typeof ListMarkRequestsResponseSchema;
   },
   /**
-   * ccx-agent が自分宛て (machine, user) の最古の依頼を 1 件取る。無ければ request は未設定。同じ session の同じ印の
+   * ccx-agent が自分宛て (machine, user) の最古の依頼を 1 件取る。無ければ request は未設定。同じ session の
    * 依頼が実行中のあいだは、次のものを渡さない (付け外しの順を保つ)。取ったまま 180 秒結果が返らない依頼は、
    * 再び取れる。取るたびに新しい claim_token が振られる。
    *

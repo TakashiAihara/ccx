@@ -74,7 +74,7 @@ describe("session state travels with the transcript", () => {
     await writeDeclared(SID, { archived: true, label: "L", task: "kaneo ccx#1", role: "worker" }, homeA);
     const r1 = await A.push(t, homeA);
     expect(r1.status).toBe("state");
-    expect(r1.state).toEqual({ archived: true, pinned: false, label: "L", task: "kaneo ccx#1", role: "worker", heartbeat: "", metadata: {}, labelHistory: h("L") });
+    expect(r1.state).toEqual({ archived: true, later: null, pinned: false, label: "L", task: "kaneo ccx#1", role: "worker", heartbeat: "", metadata: {}, labelHistory: h("L") });
     expect(await Bun.file(stateKey()).json()).toEqual(r1.state);
     expect(await A.readRemoteDeclared(SID)).toEqual(r1.state);
 
@@ -166,7 +166,7 @@ describe("session state travels with the transcript", () => {
     const r = await B.pull(SID, homeB);
     expect(r.status).toBe("pulled");
     expect(r.stateApplied).toBe(true);
-    expect(r.state).toEqual({ archived: true, pinned: false, label: "L", task: "", role: "worker", heartbeat: "", metadata: {}, labelHistory: h("L") });
+    expect(r.state).toEqual({ archived: true, later: null, pinned: false, label: "L", task: "", role: "worker", heartbeat: "", metadata: {}, labelHistory: h("L") });
     expect(await readDeclared(SID, homeB)).toEqual(r.state!);
     expect(await Bun.file(join(homeB, "sessions", SID, "archived")).exists()).toBe(true);
     expect(await Bun.file(join(homeB, "sessions", SID, "role")).text()).toBe("worker\n");
@@ -177,7 +177,7 @@ describe("session state travels with the transcript", () => {
     expect(again.status).toBe("already-here");
     expect(again.stateApplied).toBe(false);
     expect(again.state?.archived).toBe(true);
-    expect(await readDeclared(SID, homeB)).toEqual({ archived: false, pinned: false, label: "L", task: "kaneo ccx#9", role: "worker", heartbeat: "", metadata: {}, labelHistory: h("L") });
+    expect(await readDeclared(SID, homeB)).toEqual({ archived: false, later: null, pinned: false, label: "L", task: "kaneo ccx#9", role: "worker", heartbeat: "", metadata: {}, labelHistory: h("L") });
 
     // transcript より先に印だけ付けたマシンに pull しても、その印は残る (保存先の写しは適用しない)
     await rm(join(homeB, "projects"), { recursive: true, force: true });
@@ -231,7 +231,7 @@ describe("session state travels with the transcript", () => {
     const again = await B.pull(SID, homeB);
     expect(again.status).toBe("already-here");
     expect(again.stateApplied).toBe(true);
-    expect(await readDeclared(SID, homeB)).toEqual({ archived: true, pinned: false, label: "", task: "kaneo ccx#1", role: "", heartbeat: "", metadata: {}, labelHistory: [] });
+    expect(await readDeclared(SID, homeB)).toEqual({ archived: true, later: null, pinned: false, label: "", task: "kaneo ccx#1", role: "", heartbeat: "", metadata: {}, labelHistory: [] });
   });
 
   test("a session pushed before state.json existed pulls with state null and leaves local marks alone", async () => {
@@ -278,8 +278,8 @@ describe("session state travels with the transcript", () => {
     await writeDeclared(SID, { label: "newer" }, homeA);
     expect((await declaredFor(SID, homeA, "ended", A)).label).toBe("newer");
     // remote で手元に印が無い → 保存先
-    expect(await declaredFor(SID, homeB, "remote", B)).toEqual({ archived: true, pinned: false, label: "L", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: h("L") });
-    expect(await declaredFor(SID, homeB, "remote", B, { machine: "host-a", user: "alice" })).toEqual({ archived: true, pinned: false, label: "L", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: h("L") });
+    expect(await declaredFor(SID, homeB, "remote", B)).toEqual({ archived: true, later: null, pinned: false, label: "L", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: h("L") });
+    expect(await declaredFor(SID, homeB, "remote", B, { machine: "host-a", user: "alice" })).toEqual({ archived: true, later: null, pinned: false, label: "L", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: h("L") });
     // remote でなければ保存先は見ない。保存先が無ければ手元 (空)
     expect(await declaredFor(SID, homeB, "unknown", B)).toEqual(EMPTY_DECLARED);
     expect(await declaredFor(SID, homeB, "remote", null)).toEqual(EMPTY_DECLARED);
@@ -383,7 +383,7 @@ describe("ccx session (the CLI itself, no center, no store)", () => {
     expect((await run(["mark", "archived"], { CLAUDE_CODE_SESSION_ID: SID })).code).toBe(0);
     expect((await run(["label", "scope｜step", SID.slice(0, 8)])).code).toBe(0);
     expect((await run(["task", "kaneo ccx#1", SID])).code).toBe(0);
-    expect(await readDeclared(SID, homeA)).toEqual({ archived: true, pinned: false, label: "scope｜step", task: "kaneo ccx#1", role: "", heartbeat: "", metadata: {}, labelHistory: h("scope｜step") });
+    expect(await readDeclared(SID, homeA)).toEqual({ archived: true, later: null, pinned: false, label: "scope｜step", task: "kaneo ccx#1", role: "", heartbeat: "", metadata: {}, labelHistory: h("scope｜step") });
 
     expect((await run(["mark", "archived", "--off", SID])).code).toBe(0);
     expect((await run(["label", "", SID])).code).toBe(0);
@@ -415,7 +415,7 @@ describe("ccx session (the CLI itself, no center, no store)", () => {
     for (const word of ["remote", "done"]) {
       const bad = await run(["mark", word, SID]);
       expect(bad.code).toBe(1);
-      expect(bad.err).toMatch(new RegExp(`unknown flag ${word}`));
+      expect(bad.err).toMatch(new RegExp(`unknown mark ${word}`));
     }
     expect((await run(["mark", "archived", "ffffffff"])).err).toMatch(/no local session matches ffffffff/);
 
@@ -424,7 +424,7 @@ describe("ccx session (the CLI itself, no center, no store)", () => {
     expect(st.code).toBe(0);
     expect(JSON.parse(st.out)).toEqual({ sessionId: SID, lifecycle: "ended", ...EMPTY_DECLARED, task: "kaneo ccx#1", labelHistory: h("scope｜step", "") });
     const mark = await run(["mark", "archived", SID, "--json"]);
-    expect(Object.keys(JSON.parse(mark.out))).toEqual(["sessionId", "archived", "pinned", "label", "task", "role", "heartbeat", "metadata", "labelHistory"]);
+    expect(Object.keys(JSON.parse(mark.out))).toEqual(["sessionId", "archived", "later", "pinned", "label", "task", "role", "heartbeat", "metadata", "labelHistory"]);
     expect((await run(["status", SID])).out).toMatch(/lifecycle\s+ended\n.*flags\s+archived/);
   });
 
@@ -649,7 +649,7 @@ describe("ccx session with a center: marks are reported as events, and session l
     ingest(db, [hook("host-a", localOrigin().user, SID, 1)]);
     const rows = listSessions(db, { limit: 10 });
     const me = rows.find((r) => r.sessionId === SID);
-    expect(me?.state).toEqual({ archived: true, label: "L", task: "kaneo ccx#1", role: "pm", metadata: {} });
+    expect(me?.state).toEqual({ archived: true, label: "L", task: "kaneo ccx#1", role: "pm", metadata: {}, later: null });
     // hook の統計は増えない (state event は 4 件届いている)
     expect(me?.eventCount).toBe(1);
 
@@ -660,7 +660,7 @@ describe("ccx session with a center: marks are reported as events, and session l
     // center は古いまま (送れていない)。次の mark が送り直す
     expect(listSessions(db, { limit: 10 }).find((r) => r.sessionId === SID)?.state?.archived).toBe(true);
     expect((await run(["label", "again", SID])).code).toBe(0);
-    expect(listSessions(db, { limit: 10 }).find((r) => r.sessionId === SID)?.state).toEqual({ archived: false, label: "again", task: "kaneo ccx#1", role: "pm", metadata: {} });
+    expect(listSessions(db, { limit: 10 }).find((r) => r.sessionId === SID)?.state).toEqual({ archived: false, label: "again", task: "kaneo ccx#1", role: "pm", metadata: {}, later: null });
     // 届いたのは 5 回 (mark / label / task / role / label。--off は center が落ちていて届いていない)
     const sent = listEvents(db, { includePayload: true, limit: 20 }).filter((e) => e.producer === 2);
     expect(sent.length).toBe(5);
@@ -736,7 +736,7 @@ describe("ccx session with a center: marks are reported as events, and session l
     expect(lsOut.split("\n").find((l) => l.startsWith(SID.slice(0, 8)))).toMatch(/ role:worker( |$)/);
     expect(err).not.toMatch(/did not take/);
     ingest(db, [hook("host-b", localOrigin().user, SID, 9)]);
-    expect(listSessions(db, { limit: 10 }).find((r) => r.machine === "host-b")?.state).toEqual({ archived: true, label: "", task: "kaneo ccx#1", role: "worker", metadata: {} });
+    expect(listSessions(db, { limit: 10 }).find((r) => r.machine === "host-b")?.state).toEqual({ archived: true, label: "", task: "kaneo ccx#1", role: "worker", metadata: {}, later: null });
     const show = await run(["show", SID, "-m", "host-b"]);
     expect(show.out).toMatch(/ccx\.session\.state/);
     expect(show.out).toMatch(/PostToolUse/);
@@ -833,12 +833,12 @@ describe("ccx session with a center: marks are reported as events, and session l
     expect(r.code).toBe(0);
     const rows = JSON.parse(r.out) as { key: { sessionId: string; machine: string; user: string }; lifecycle: string | null; state: unknown }[];
     const by = (id: string, u?: string) => rows.find((x) => x.key.sessionId === id && (!u || x.key.user === u))!;
-    expect(by(SID).state).toEqual({ archived: true, pinned: false, label: "local", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: h("local") });
+    expect(by(SID).state).toEqual({ archived: true, later: null, pinned: false, label: "local", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: h("local") });
     expect(by(SID).lifecycle).toBe("ended");
     // center の SessionState (fleet.proto) は heartbeat と同じく label の履歴を持たない: 空で出る
-    expect(by(SID2).state).toEqual({ archived: true, pinned: false, label: "from-x", task: "", role: "worker", heartbeat: "", metadata: { owner: "x" }, labelHistory: [] });
-    expect(by(SID3, "u").state).toEqual({ archived: false, pinned: false, label: "x3", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: [] });
-    expect(by(SID3, "someone-else").state).toEqual({ archived: true, pinned: false, label: "other-user", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: [] });
+    expect(by(SID2).state).toEqual({ archived: true, later: null, pinned: false, label: "from-x", task: "", role: "worker", heartbeat: "", metadata: { owner: "x" }, labelHistory: [] });
+    expect(by(SID3, "u").state).toEqual({ archived: false, later: null, pinned: false, label: "x3", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: [] });
+    expect(by(SID3, "someone-else").state).toEqual({ archived: true, later: null, pinned: false, label: "other-user", task: "", role: "", heartbeat: "", metadata: {}, labelHistory: [] });
     // center に 1 件も届いていない他マシンの session は null
     expect(by(SID4).state).toBeNull();
     // 表でも role が列に出る (宛先を選ぶ読み手が見る面)

@@ -50,6 +50,7 @@ export type SessionRow = {
   state: SessionState | null;
   /** その (machine, user) の最新の「動いている一覧」から読んだ状態 (#261) */
   liveness: "running" | "stopped" | "unknown";
+  view: SessionView;
   /** 何を頼まれ、最後に何と答えたか (digest.ts)。会話の event が 1 件も無ければ null */
   digest: SessionDigest | null;
 };
@@ -287,17 +288,22 @@ function summarize(tx: Pick<Db, "run">, r: { machine: string; user: string; sess
 
 /** query の語を探す所。語は空白を含まないので、改行でつなげば 2 つの値にまたがって当たらない */
 const SEARCHED = sql`lower(
-  coalesce(st.label, '') || char(10) || coalesce(st.task, '') || char(10) || coalesce(d.first_prompt, '') || char(10) || coalesce(d.last_reply, '')
+  coalesce(st.label, '') || char(10) || coalesce(st.task, '') || char(10) || coalesce(st.later_note, '') || char(10) || coalesce(d.first_prompt, '') || char(10) || coalesce(d.last_reply, '')
   || char(10) || s.cwd || char(10) || s.machine || char(10) || s.os_user || char(10) || s.session_id)`;
 
-export type SessionView = "unsorted" | "running" | "done";
+export type SessionView = "unsorted" | "later" | "running" | "done";
 
-/** どの session もちょうど 1 つに当たる */
-const VIEWS: Record<SessionView, SQL> = {
-  unsorted: sql`l.session_id IS NULL AND coalesce(st.archived, 0) = 0`,
-  running: sql`l.session_id IS NOT NULL`,
-  done: sql`l.session_id IS NULL AND st.archived = 1`,
-};
+/**
+ * どの session もちょうど 1 つに当たる。
+ *
+ * later は、言った後に続きを頼んでいれば効かない。比べるのは最後に頼んだ時刻で、最後の返答ではない: session の中で
+ * 「あとで」を付けさせると、その回の返答は必ず印より後に来る。どちらもそのマシンの時計
+ */
+const VIEW = sql`CASE
+  WHEN l.session_id IS NOT NULL THEN 'running'
+  WHEN st.archived = 1 THEN 'done'
+  WHEN st.later_at_ms >= coalesce(d.last_prompt_ms, 0) THEN 'later'
+  ELSE 'unsorted' END`;
 
 /** ccx.v1.AgentKind の値を全部。session_digest の鍵は agent を含むので、名指ししないと索引を session_id まで使えない。
  * 種類は id から決まる (digest.ts の agentKindOf) ので、1 つの session に当たる行は 1 つ。その決め方を変えるときは、目印を消して
@@ -332,7 +338,7 @@ function sessionsFrom(f: ListSessionsFilter): { live: SQL; from: SQL; where: SQL
   if (f.machine) where.push(sql`s.machine = ${f.machine}`);
   if (f.user) where.push(sql`s.os_user = ${f.user}`);
   if (f.sessionId) where.push(sql`s.session_id = ${f.sessionId}`);
-  if (f.view) where.push(VIEWS[f.view]);
+  if (f.view) where.push(sql`${VIEW} = ${f.view}`);
   if (f.activeOnly) where.push(sql`s.ended_at_ms IS NULL`);
   if (f.stoppedOnly) {
     where.push(sql`l.session_id IS NULL AND coalesce(st.archived, 0) = 0`);
@@ -370,6 +376,9 @@ export function listSessions(db: Db, f: ListSessionsFilter): SessionRow[] {
     task: string;
     role: string;
     metadata: string;
+    later_at_ms: number | null;
+    later_note: string;
+    view: SessionView;
     turns: number | null;
     first_prompt: string;
     last_reply: string;
@@ -378,7 +387,7 @@ export function listSessions(db: Db, f: ListSessionsFilter): SessionRow[] {
     WITH ${live}
     SELECT s.machine, s.os_user, s.session_id, s.first_seen_ms, s.last_seen_ms, s.ended_at_ms, s.cwd, s.transcript_path, s.last_hook, s.event_count,
            CASE WHEN a.machine IS NULL THEN 'unknown' WHEN l.session_id IS NULL THEN 'stopped' ELSE 'running' END AS liveness,
-           st.archived, st.label, st.task, st.role, st.metadata,
+           st.archived, st.label, st.task, st.role, st.metadata, st.later_at_ms, st.later_note, ${VIEW} AS view,
            d.turns, d.first_prompt, d.last_reply, d.last_talked_ms
     ${from}
     WHERE ${where} ${after}
@@ -396,8 +405,9 @@ export function listSessions(db: Db, f: ListSessionsFilter): SessionRow[] {
     transcriptPath: r.transcript_path,
     lastHook: r.last_hook,
     eventCount: r.event_count,
-    state: r.archived === null ? null : { archived: r.archived === 1, label: r.label, task: r.task, role: r.role, metadata: JSON.parse(r.metadata) as Record<string, string> },
+    state: r.archived === null ? null : { archived: r.archived === 1, label: r.label, task: r.task, role: r.role, metadata: JSON.parse(r.metadata) as Record<string, string>, later: r.later_at_ms === null ? null : { atMs: r.later_at_ms, note: r.later_note } },
     liveness: r.liveness,
+    view: r.view,
     digest: r.turns === null ? null : { firstPrompt: r.first_prompt, lastReply: r.last_reply, turns: r.turns, lastTalkedMs: r.last_talked_ms },
   }));
 }

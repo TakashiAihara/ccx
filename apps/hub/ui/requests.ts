@@ -1,6 +1,6 @@
 import { timestampMs, type Timestamp } from "@bufbuild/protobuf/wkt";
-import { AgentKind, Liveness, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
-import { MarkOutcome, type MarkRequest } from "@ccx/proto/ccx/v1/mark_pb.ts";
+import { AgentKind, Liveness, SessionView, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { MarkOutcome, SessionMark, type MarkRequest } from "@ccx/proto/ccx/v1/mark_pb.ts";
 import { ResumeOutcome, type ResumeRequest } from "@ccx/proto/ccx/v1/resume_pb.ts";
 
 import { idOf } from "./format.ts";
@@ -44,9 +44,10 @@ function openNote(r: ResumeRequest): string {
 }
 
 function markNote(m: MarkRequest): string {
-  if (!m.finishedAt) return `${m.off ? "未整理に戻す" : "終わりにする"}依頼${m.claimedAt ? `を、${m.key?.machine} の ccx-agent が受け取りました。結果を待っています` : `が、${m.key?.machine} の ccx-agent を待っています`}`;
-  if (m.outcome === MarkOutcome.FAILED) return `${m.off ? "未整理に戻せませんでした" : "終わりにできませんでした"}: ${m.detail}`;
-  return m.off ? "未整理に戻しました" : "終わりにしました";
+  const later = m.mark === SessionMark.LATER;
+  if (!m.finishedAt) return `${m.off ? "未整理に戻す" : later ? "「あとで」に入れる" : "終わりにする"}依頼${m.claimedAt ? `を、${m.key?.machine} の ccx-agent が受け取りました。結果を待っています` : `が、${m.key?.machine} の ccx-agent を待っています`}`;
+  if (m.outcome === MarkOutcome.FAILED) return `${m.off ? "未整理に戻せませんでした" : later ? "「あとで」に入れられませんでした" : "終わりにできませんでした"}: ${m.detail}`;
+  return m.off ? "未整理に戻しました" : later ? "「あとで」に入れました" : "終わりにしました";
 }
 
 /** 開けない理由。開けるなら空 */
@@ -57,11 +58,27 @@ export function cannotOpen(s: Session): string {
   return "";
 }
 
+/** 押したら頼む印 */
+export type MarkAction = { label: string; mark: SessionMark; off: boolean; note?: string };
+export const LATER: MarkAction = { label: "あとで", mark: SessionMark.LATER, off: false };
+const DONE: MarkAction = { label: "終わり", mark: SessionMark.ARCHIVED, off: false };
+const back = (mark: SessionMark): MarkAction => ({ label: "未整理に戻す", mark, off: true });
+
 export type Standing = {
   note: string;
   canOpen: boolean;
-  /** 印のボタン。off は、押したときに頼む向き */
-  mark: { label: string; off: boolean };
+  marks: MarkAction[];
+  /** 印の依頼が、まだマシンに届いていない */
+  waiting: boolean;
+};
+
+const MARKS: Record<SessionView, MarkAction[]> = {
+  [SessionView.UNSPECIFIED]: [],
+  [SessionView.UNSORTED]: [LATER, DONE],
+  [SessionView.LATER]: [DONE, back(SessionMark.LATER)],
+  // 動いているものは、まだ片付ける段ではない
+  [SessionView.RUNNING]: [],
+  [SessionView.DONE]: [back(SessionMark.ARCHIVED)],
 };
 
 /** 行と詳細に出す依頼の具合と、いま押せるボタン */
@@ -71,18 +88,26 @@ export function standingOf(s: Session, latest: Latest | undefined): Standing {
   const open = current(latest?.open);
   const mark = current(latest?.mark);
   const refusal = cannotOpen(s);
-  const archived = Boolean(s.state?.archived);
-  // 待っている依頼があれば、それが通った後の姿から見て反対を頼めるようにする。マシンが何日も居ないことがある
-  const willBeDone = mark && !mark.finishedAt ? !mark.off : archived;
   // 効いた印は、一覧の分け方がもう語っている
   const spoken = mark && mark.outcome !== MarkOutcome.DONE ? mark : undefined;
   const markLast = spoken && !(open && ms(open.requestedAt) > ms(spoken.requestedAt));
+  // マシンが何日も居ないことがあるので、待っている間は取り消せるようにする。今の姿をもう一度頼めば、待っている依頼に取って代わる。
+  // 待っているのがその取り消しなら、もう片付いたものとして扱う
+  const asIs = (m: MarkRequest): MarkAction => {
+    if (s.view === SessionView.LATER) return { label: "取り消す", mark: SessionMark.LATER, off: false, note: s.state?.laterNote };
+    if (s.view === SessionView.DONE) return { label: "取り消す", mark: SessionMark.ARCHIVED, off: false };
+    return { label: "取り消す", mark: m.mark, off: true };
+  };
+  const pending = mark && !mark.finishedAt ? mark : undefined;
+  const undo = pending && asIs(pending);
+  const waiting = Boolean(pending && undo && !(pending.mark === undo.mark && pending.off === undo.off && pending.note === (undo.note ?? "")));
   // 待っている依頼の具合が先。終わった依頼の結果は、いま開けない理由があるならそちらに譲る
   const opening = open && openPending(open);
   return {
     note: markLast ? markNote(spoken) : opening ? openNote(open) : refusal || (open ? openNote(open) : ""),
-    canOpen: refusal === "" && !archived && !opening,
-    mark: { off: willBeDone, label: !willBeDone ? "終わり" : archived ? "未整理に戻す" : "取り消す" },
+    canOpen: refusal === "" && s.view !== SessionView.DONE && !opening,
+    marks: waiting ? [undo!] : MARKS[s.view],
+    waiting,
   };
 }
 

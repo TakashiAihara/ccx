@@ -6,11 +6,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { FleetService, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
-import { MarkService, SessionMark, type RequestMarkRequest } from "@ccx/proto/ccx/v1/mark_pb.ts";
+import { MarkService, type RequestMarkRequest } from "@ccx/proto/ccx/v1/mark_pb.ts";
 import { ResumeService } from "@ccx/proto/ccx/v1/resume_pb.ts";
 
 import { idOf, nameOf } from "./format.ts";
-import { latestById, openPending, standingOf, type Latest, type Standing } from "./requests.ts";
+import { latestById, openPending, standingOf, type Latest, type MarkAction, type Standing } from "./requests.ts";
 
 const TOKEN_KEY = "ccx-center-token";
 /** 待っている依頼があるあいだと、それ以外の、読み直す間隔。前者はテストが縮める */
@@ -90,11 +90,11 @@ export function useMark() {
     busy: m.isPending,
     reset: m.reset,
     error: m.error ? errorText(m.error) : "",
-    mark: (key: RequestMarkRequest["key"], off: boolean) => m.mutate({ key, mark: SessionMark.ARCHIVED, off }),
+    mark: (key: RequestMarkRequest["key"], { mark, off, note }: MarkAction) => m.mutate({ key, mark, off, note }),
   };
 }
 
-export type Actions = Standing & { busy: boolean; open: () => void; toggleMark: () => void };
+export type Actions = Standing & { busy: boolean; open: () => void; mark: (a: MarkAction) => void };
 
 export function useActions(s: Session): Actions {
   const client = useQueryClient();
@@ -117,9 +117,9 @@ export function useActions(s: Session): Actions {
       marking.reset();
       opening.mutate({ key: s.key, waitSeconds: WAIT_SECONDS });
     },
-    toggleMark: () => {
+    mark: (a) => {
       opening.reset();
-      marking.mark(s.key, standing.mark.off);
+      marking.mark(s.key, a);
     },
   };
 }

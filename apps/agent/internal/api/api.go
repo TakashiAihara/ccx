@@ -25,6 +25,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"connectrpc.com/connect"
@@ -66,6 +67,23 @@ func readRole(path string) string {
 		return ""
 	}
 	return r
+}
+
+// laterNoteMax is LATER_NOTE_MAX of session-state.ts, counted as JavaScript counts.
+const laterNoteMax = 500
+
+// readLater reads the later file: when it was said, then one line on what is next.
+// Without a time there is no mark; a note that breaks the rule reads as none.
+func readLater(text string) (*timestamppb.Timestamp, string) {
+	first, note, _ := strings.Cut(text, "\n")
+	at, err := time.Parse(time.RFC3339, first)
+	if err != nil {
+		return nil, ""
+	}
+	if !role.MatchString(note) || len(utf16.Encode([]rune(note))) > laterNoteMax {
+		note = ""
+	}
+	return timestamppb.New(at), strings.TrimFunc(note, declared.JSSpace)
 }
 
 // Server is the AgentService and SessionService handler. Heartbeat and Collect are nil when their
@@ -201,6 +219,7 @@ func ReadDeclared(dir string) (*ccxv1.SessionState, string, error) {
 		st.Archived = true
 	}
 	st.Role = readRole(filepath.Join(dir, "role"))
+	st.LaterAt, st.LaterNote = readLater(text("later"))
 	hb := text("heartbeat")
 	if hb != "on" && hb != "off" {
 		hb = ""

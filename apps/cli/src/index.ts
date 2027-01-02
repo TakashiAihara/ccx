@@ -1,11 +1,14 @@
 #!/usr/bin/env bun
 
+import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { Command } from "commander";
 import { realpath, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import {
   blockers,
+  checkBranches,
+  checkLanded,
   createRepodir,
   loadConfig,
   parseDuration,
@@ -15,16 +18,13 @@ import {
   plan,
   reclaim,
   scanRepodirs,
-  unpushedLanded,
-  mirrorPath,
-  defaultBranch,
   type Landed,
   specToSlug,
   summarizeProblems,
   type Goal,
   type PrIntent,
   claudeHome,
-  flagsOf,
+  marksOf,
   localOrigin,
   localTranscripts,
   normalizeDeclared,
@@ -35,7 +35,7 @@ import {
   type Lifecycle,
 } from "@ccx/core";
 
-import { Liveness, type Session } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { Liveness, type Session, type SessionState } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 
 import pkg from "../package.json" with { type: "json" };
@@ -210,9 +210,13 @@ repodir
     }
   });
 
+const landedNote = (branch: string, l: Landed) =>
+  `${branch}: ` +
+  (l.landed ? `content found upstream: ${l.how}` : `not landed: ${l.how}${l.missing.length ? `; ${l.missing.join(", ")}` : ""}`);
+
 repodir
   .command("gc")
-  .description("Reclaim repodirs that hold no work. Dry run unless --yes is given.")
+  .description("Reclaim repodirs that hold no work and whose sessions have no transcript left here. Dry run unless --yes is given.")
   .option("-r, --repo <filter>", "only repositories whose path contains this")
   .option("--finished-only", "only reclaim repodirs that are marked done, or whose goal is closed")
   .option("--check-goal", "ask gh whether the linked issue is closed / the PR is merged")
@@ -227,23 +231,14 @@ repodir
       finishedOnly: o.finishedOnly,
       checkGoal: o.checkGoal,
       minAgeMs: o.minAge ? parseDuration(o.minAge) : undefined,
+      checkBranches: (info) => checkBranches(cfg, info),
     });
 
     // 未 push で止めたものは、中身が上流に入っているかを添える (#220)。消すかは決めない
     // --yes では表示しないので見ない。1 件ずつ: 履歴を歩く git を repodir の数だけ同時に走らせない
     const landed = new Map<string, Landed>();
     for (const c of o.yes ? [] : p.keep.filter((c) => (c.info.git.unpushed ?? 0) > 0)) {
-      const mirror = mirrorPath(cfg, c.info.spec);
-      const branch = await defaultBranch(mirror).catch(() => "");
-      const l: Landed = await unpushedLanded(c.info.path, {
-        baseBranch: c.info.meta?.baseBranch,
-        mirror: branch ? { path: mirror, branch } : undefined,
-      }).catch((e: unknown) => ({
-        landed: false as const,
-        how: `could not check: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`,
-        missing: [],
-      }));
-      landed.set(c.info.dirId, l);
+      landed.set(c.info.dirId, await checkLanded(cfg, c.info));
     }
 
     if (o.json && !o.yes) {
@@ -254,8 +249,10 @@ repodir
 
     for (const c of p.keep) {
       const l = landed.get(c.info.dirId);
-      const note = !l ? "" : l.landed ? ` (content found upstream: ${l.how})` : ` (not landed: ${l.how}${l.missing.length ? `; ${l.missing.join(", ")}` : ""})`;
-      console.error(`keep    ${c.info.dirId}  ${c.blockers.join("; ")}${note}`);
+      const notes = l ? [landedNote(c.info.git.branch ?? "HEAD", l)] : [];
+      // 残す理由になったもの (入っていないものと、今のブランチ) だけ添える
+      for (const b of c.info.git.unpushedBranches ?? []) if (b.landed && (!b.landed.landed || b.branch === c.info.git.branch)) notes.push(landedNote(b.branch, b.landed));
+      console.error(`keep    ${c.info.dirId}  ${c.blockers.join("; ")}${notes.map((n) => ` (${n})`).join("")}`);
     }
     for (const c of p.remove) {
       const why = c.finished ? ` (${c.finished})` : "";
@@ -271,6 +268,9 @@ repodir
     }
 
     const removed = await reclaim(p.remove);
+    for (const c of p.remove) {
+      if (!removed.includes(c.info.path)) console.error(`keep    ${c.info.dirId}  work or a session appeared after it was checked`);
+    }
     console.error(`\nremoved ${removed.length} repodir(s)`);
     for (const path of removed) console.log(path);
   });
@@ -279,7 +279,7 @@ repodir
   .command("rm")
   .description("Remove one repodir, refusing to destroy work")
   .argument("<selector>", "a dir-id (or a unique prefix of one), or the repodir's path as rd ls prints it")
-  .option("-f, --force", "remove even if it holds uncommitted or unpushed work")
+  .option("-f, --force", "remove even if it holds uncommitted or unpushed work, or a session's transcript is still here (which stays)")
   .action(async (selector: string, o) => {
     const cfg = await loadConfig();
     const infos = await scanRepodirs(cfg);
@@ -298,6 +298,7 @@ repodir
     }
 
     const info = hits[0]!;
+    await checkBranches(cfg, info);
     const b = blockers(info);
 
     if (b.length > 0 && !o.force) {
@@ -356,6 +357,11 @@ const session = program
  * observer の結果 (stopped) を混ぜない
  */
 type RowLifecycle = Lifecycle | "stopped" | "";
+
+/** center の写しは「あとで」の時刻と 1 行を別々の欄で持つ */
+function declaredThere(s: SessionState): DeclaredState {
+  return normalizeDeclared({ ...s, later: s.laterAt && { at: timestampDate(s.laterAt).toISOString(), note: s.laterNote } });
+}
 
 /**
  * 他のマシンの行。動いているかどうかは、そのマシンの ccx-agent が送った一覧から center が
@@ -424,7 +430,7 @@ session
           });
         } else {
           lifecycle = remoteLifecycle(s);
-          state = s.state ? normalizeDeclared(s.state) : null;
+          state = s.state ? declaredThere(s.state) : null;
         }
         return { s, lifecycle, state };
       }),
@@ -460,12 +466,13 @@ session
         s.key?.machine ?? "?",
         s.key?.user ?? "?",
         lifecycle,
-        state ? flagsOf(state).join(",") : "",
+        state ? marksOf(state).join(",") : "",
         String(s.eventCount),
         humanSince(last),
         s.lastHook,
         s.cwd,
         // 見出しの無い表で、隣の label (自由文) と読み分けられるよう名前を付ける
+        state?.later?.note ? `next:${state.later.note}` : "",
         state?.role ? `role:${state.role}` : "",
         state?.label ?? "",
       ];

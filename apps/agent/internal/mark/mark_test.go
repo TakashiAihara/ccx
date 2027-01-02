@@ -81,6 +81,10 @@ func concern(t *testing.T, c *fakeCenter, run RunFunc) *Mark {
 func TestRunsTheCLIAndReturnsWhatItSaid(t *testing.T) {
 	unknown := ask(id, false)
 	unknown.Mark = 9
+	later := ask(id, false)
+	later.Mark, later.Note = ccxv1.SessionMark_SESSION_MARK_LATER, "--off; next"
+	plain := ask(id, false)
+	plain.Mark = ccxv1.SessionMark_SESSION_MARK_LATER
 	for _, tc := range []struct {
 		name string
 		req  *ccxv1.MarkRequest
@@ -91,6 +95,8 @@ func TestRunsTheCLIAndReturnsWhatItSaid(t *testing.T) {
 		{"on", ask(id, false), true, "session mark archived " + id + " --if-unused-since 2026-12-28T01:02:03Z", ccxv1.MarkOutcome_MARK_OUTCOME_DONE},
 		{"off", ask(id, true), true, "session mark archived " + id + " --off", ccxv1.MarkOutcome_MARK_OUTCOME_DONE},
 		{"a Devin session", ask("excited-giraffe", true), true, "session mark archived excited-giraffe --off", ccxv1.MarkOutcome_MARK_OUTCOME_DONE},
+		{"later, with a note that looks like an option", later, true, "session mark later " + id + " --if-unused-since 2026-12-28T01:02:03Z --note=--off; next", ccxv1.MarkOutcome_MARK_OUTCOME_DONE},
+		{"later, without a note", plain, true, "session mark later " + id + " --if-unused-since 2026-12-28T01:02:03Z", ccxv1.MarkOutcome_MARK_OUTCOME_DONE},
 		{"refused by ccx", ask(id, true), false, "session mark archived " + id + " --off", ccxv1.MarkOutcome_MARK_OUTCOME_FAILED},
 		{"not an id", ask("--off", false), true, "", ccxv1.MarkOutcome_MARK_OUTCOME_FAILED},
 		{"a mark from a newer center", unknown, true, "", ccxv1.MarkOutcome_MARK_OUTCOME_FAILED},

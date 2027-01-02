@@ -114,8 +114,8 @@ function session(id: string, o: Seed = {}): void {
   }
   mark(id, Boolean(o.archived), o.label ?? "", over);
 }
-const mark = (id: string, archived: boolean, label = "", over: object = {}) =>
-  put(id, Date.now(), { state: { archived, label, task: "", role: "", metadata: {} }, rev: ++seq }, { producer: Producer.CCX_SESSION_STATE, ...over });
+const mark = (id: string, archived: boolean, label = "", over: object = {}, note?: string) =>
+  put(id, Date.now(), { state: { archived, label, later: note === undefined ? null : { at: new Date().toISOString(), note } }, rev: ++seq }, { producer: Producer.CCX_SESSION_STATE, ...over });
 const running = (...ids: string[]) => put("", Date.now(), { session_ids: ids }, { producer: Producer.CCX_AGENT_RUNNING });
 
 /** 条件が満たされるまで、画面の仕事を進める */
@@ -162,11 +162,13 @@ async function open(hash = "", o: { token?: string; saved?: string } = {}): Prom
   });
 }
 /** m1 の ccx-agent のふりをして、待っている印の依頼を 1 つ片付ける */
-async function agentMarks(ok = true): Promise<void> {
+const agentMarks = (ok = true): Promise<void> => React.act(() => finishOne(ok));
+async function finishOne(ok: boolean): Promise<void> {
   const rpc = (m: string, body: object) =>
-    fetch(`http://127.0.0.1:${server.port}/ccx.v1.MarkService/${m}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<{ request: { id: string; claimToken: string; off?: boolean; key: { sessionId: string } } }>);
+    fetch(`http://127.0.0.1:${server.port}/ccx.v1.MarkService/${m}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json() as Promise<{ request: { id: string; claimToken: string; off?: boolean; mark: string; note?: string; key: { sessionId: string } } }>);
   const { request: r } = await rpc("ClaimMark", { machine: "m1", user: "dev" });
-  if (ok) mark(r.key.sessionId, !r.off);
+  const later = r.mark === "SESSION_MARK_LATER";
+  if (ok) mark(r.key.sessionId, !later && !r.off, "", {}, later && !r.off ? (r.note ?? "") : undefined);
   await rpc("FinishMark", { id: r.id, claimToken: r.claimToken, outcome: ok ? "MARK_OUTCOME_DONE" : "MARK_OUTCOME_FAILED", detail: ok ? "" : "disk full" });
 }
 
@@ -178,7 +180,7 @@ test("the tabs split every session, each with its count, and a row says what the
   running(uuid(4));
   await open();
   await until("both rows", () => rows().length === 2);
-  await until("the counts", () => $$("nav a").map((a) => a.textContent).join() === "未整理 2,動作中 1,終わり 1");
+  await until("the counts", () => $$("nav a").map((a) => a.textContent).join() === "未整理 2,あとで 0,動作中 1,終わり 1");
   const row = rows().find((r) => r.textContent!.includes("herdr"))!;
   for (const s of ["1 日前", "m1", "Claude Code", `q1 of ${uuid(1)}`, `a2 of ${uuid(1)}`, "2 往復", "o/r"]) expect(row.textContent).toContain(s);
   // a session without a label goes by what was asked first
@@ -200,7 +202,7 @@ test("a search asks the center, narrows the counts too, and stays in the address
   await until("two rows", () => rows().length === 2);
   await type("input[type=search]", " beta ");
   await until("one row", () => names().join() === "beta");
-  await until("the counts", () => $$("nav a").map((a) => a.textContent).join() === "未整理 1,動作中 0,終わり 1");
+  await until("the counts", () => $$("nav a").map((a) => a.textContent).join() === "未整理 1,あとで 0,動作中 0,終わり 1");
   expect(location.hash).toBe("#/unsorted?q=beta");
   await type("input[type=search]", "nothing like it");
   await until("no row", () => text().includes("当たるセッションはありません"));
@@ -268,14 +270,14 @@ test("Done waits on the machine, then the row leaves and can be brought back", a
 
   await agentMarks();
   await until("the row left", () => names().join() === "beta");
-  expect($$(".recent li").map((l) => l.textContent)).toEqual(["alpha終わりにしました元に戻す"]);
-  await click(button("元に戻す"));
+  expect($$(".recent li").map((l) => l.textContent)).toEqual(["alpha終わりにしました未整理に戻す"]);
+  await click(button("未整理に戻す"));
   // the session is on no list but the done one, so the strip says how the way back stands
   const strip = () => $$(".recent li").map((l) => l.textContent).join();
   await until("the way back waits", () => strip().includes("未整理に戻す依頼が"));
   await agentMarks(false);
-  await until("it failed", () => strip() === "alpha未整理に戻せませんでした: disk full元に戻す");
-  await click(button("元に戻す"));
+  await until("it failed", () => strip() === "alpha未整理に戻せませんでした: disk full未整理に戻す");
+  await click(button("未整理に戻す"));
   await until("it waits again", () => strip().includes("未整理に戻す依頼が"));
   await agentMarks();
   await until("it is back", () => rows().length === 2);
@@ -340,6 +342,40 @@ test("what waits can be called off, and a done session can be put back from its 
   await until("the done one", () => names().join() === "over");
   await click(button("未整理に戻す"));
   await until("it waits", () => text().includes("未整理に戻す依頼が"));
+  await agentMarks();
+  await until("it left", () => rows().length === 0);
+});
+
+test("a session goes to later with a word on what is next, which can be rewritten, and leaves it when done", async () => {
+  session(uuid(1), { label: "alpha" });
+  running();
+  await open(`#/session/m1/dev/${uuid(1)}`);
+  await until("the form", () => button("あとで") !== undefined);
+  await type(".later input", " merge the PR ");
+  await click(button("あとで"));
+  await until("it waits", () => text().includes("「あとで」に入れる依頼が"));
+  expect(document.querySelector(".later")).toBeNull();
+  await agentMarks();
+  await until("the note", () => text().includes("次にやるmerge the PR"));
+  expect(button("書き直す")!.disabled).toBe(true);
+  await type(".later input", "ask first");
+  await click(button("書き直す"));
+  await until("it waits", () => text().includes("「あとで」に入れる依頼が"));
+  await agentMarks();
+
+  await go("#/later");
+  await until("the row", () => rows()[0]?.textContent!.includes("ask first") ?? false);
+  expect(rows()[0]!.textContent).toContain("たった今に「あとで」");
+  await until("the buttons", () => [...rows()[0]!.querySelectorAll("button")].map((b) => b.textContent).join() === "続きを開く,終わり,未整理に戻す");
+  // calling off keeps it in later, with its note
+  await click(button("終わり", rows()[0]));
+  await until("it waits", () => button("取り消す") !== undefined);
+  await click(button("取り消す"));
+  await until("it is as it was", () => button("終わり") !== undefined);
+  await agentMarks();
+  await until("still there", () => rows()[0]?.textContent!.includes("ask first") ?? false);
+  await click(button("終わり", rows()[0]));
+  await until("it waits", () => rows()[0]!.textContent!.includes("終わりにする依頼が"));
   await agentMarks();
   await until("it left", () => rows().length === 0);
 });

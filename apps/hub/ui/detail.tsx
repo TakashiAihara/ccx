@@ -1,10 +1,12 @@
 import { useQuery } from "@connectrpc/connect-query";
 import { useState } from "react";
 
-import { FleetService, Liveness, type GetSessionResponse, type Turn } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { FleetService, Liveness, SessionView, type GetSessionResponse, type Session, type Turn } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 
 import { errorText, REFRESH_MS, useActions } from "./center.tsx";
-import { agentOf, ago, clock, endingOf, nameOf } from "./format.ts";
+import { agentOf, ago, clock, endingOf, idOf, nameOf } from "./format.ts";
+import { TABS } from "./list.tsx";
+import { LATER } from "./requests.ts";
 
 /** 最初に読む往復の数。「前の往復も読む」で center が 1 度に返す上限まで読む */
 const FIRST_LIMIT = 100;
@@ -23,7 +25,7 @@ export function Detail({ session, back }: { session: { machine: string; user: st
   return (
     <section>
       <p>
-        <a href={back.href}>‹ {back.name}に戻る</a>
+        <a href={back.href}>‹ 「{back.name}」に戻る</a>
       </p>
       {error && <p className="bad">{errorText(error)}</p>}
       {tail.isPending && <p className="quiet">読み込んでいます…</p>}
@@ -36,11 +38,12 @@ function Body({ data, more, reading }: { data: GetSessionResponse; more?: () => 
   const s = data.session!;
   const a = useActions(s);
   const now = Date.now();
-  const running = s.liveness === Liveness.RUNNING;
-  const state = running ? "動いている" : s.state?.archived ? "終わり" : s.liveness === Liveness.UNSPECIFIED ? "未整理 (動いているかは不明)" : "未整理";
+  const running = s.view === SessionView.RUNNING;
+  const state = (TABS.find((t) => t.view === s.view)?.name ?? "") + (s.liveness === Liveness.UNSPECIFIED ? " (動いているかは不明)" : "");
   const facts: [string, string][] = [
     ["状態", state],
     ...(running ? [] : ([["止まり方", endingOf(data.ending)]] as [string, string][])),
+    ["次にやる", s.view === SessionView.LATER ? s.state!.laterNote : ""],
     ["最後の会話", s.digest?.lastTalked ? `${ago(s.digest.lastTalked, now)} (${clock(s.digest.lastTalked)})` : "届いていない"],
     ["マシン", `${s.key!.machine} (${s.key!.user})`],
     ["エージェント", agentOf(s.key)],
@@ -83,12 +86,19 @@ function Body({ data, more, reading }: { data: GetSessionResponse; more?: () => 
               <button type="button" className="main" disabled={!a.canOpen} onClick={a.open}>
                 続きを開く
               </button>
-              <button type="button" disabled={a.busy} onClick={a.toggleMark}>
-                {a.mark.label}
-              </button>
+              {a.marks
+                .filter((m) => m !== LATER)
+                .map((m) => (
+                  <button key={m.label} type="button" disabled={a.busy} onClick={() => a.mark(m)}>
+                    {m.label}
+                  </button>
+                ))}
             </div>
           )}
-          {!running && (a.note || s.state?.archived) && (
+          {(s.view === SessionView.UNSORTED || s.view === SessionView.LATER) && !a.waiting && (
+            <LaterForm key={idOf(s.key) + s.view} s={s} busy={a.busy} save={(note) => a.mark({ ...LATER, note })} />
+          )}
+          {!running && (a.note || s.view === SessionView.DONE) && (
             <p className="note" role="status">
               {a.note || "開くには、未整理に戻してください"}
             </p>
@@ -96,6 +106,29 @@ function Body({ data, more, reading }: { data: GetSessionResponse; more?: () => 
         </aside>
       </div>
     </>
+  );
+}
+
+/** 閉じるときに言えなかった「続きは何か」を、1 行だけ残す。省いてもよい */
+function LaterForm({ s, busy, save }: { s: Session; busy: boolean; save: (note: string) => void }) {
+  const said = s.view === SessionView.LATER ? s.state!.laterNote : "";
+  const [note, setNote] = useState(said);
+  return (
+    <form
+      className="later"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save(note.trim());
+      }}
+    >
+      <label>
+        次にやること (省いてよい)
+        <input maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      <button type="submit" disabled={busy || (s.view === SessionView.LATER && note.trim() === said)}>
+        {s.view === SessionView.LATER ? "書き直す" : "あとで"}
+      </button>
+    </form>
   );
 }
 
