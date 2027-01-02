@@ -22,5 +22,5 @@ jobs:
       model: swe-2-flash-max
       otel-logs-endpoint: ${{ vars.OTEL_LOGS_ENDPOINT }}
     secrets:
-      DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+      DEVIN_API_PAT: ${{ secrets.DEVIN_API_PAT }}
       OTEL_AUTHORIZATION: ${{ secrets.OTEL_AUTHORIZATION }}
