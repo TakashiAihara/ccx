@@ -25,18 +25,30 @@ service FleetService {
   rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
 }
 
-// 鍵は (user, machine, session_id) の 3 つ。
+// 鍵は (user, machine, agent, session_id) の 4 つ。
 //
 // machine だけでは足りないのは、1 台に複数ユーザが居るとき、それぞれが自分の ccx-agent
 // を自分の権限で動かすため (#92)。2 ユーザは 2 本の別々の流れであって、混ぜると
 // 後から分けられない。
 //
-// session_id は Claude Code のもので、ccx が採番したものではない。機械を跨いで
-// 衝突しない保証は無いので、単独では鍵にしない。
+// session_id は agent のもので、ccx が採番したものではない。機械を跨いで
+// 衝突しない保証は無いので、単独では鍵にしない。UUID を使う agent は Claude Code の
+// 他にもあり、id の形だけではどの agent のものか決まらないので、種類も鍵に入れる。
 message SessionKey {
   string machine = 1;
   string user = 2;
   string session_id = 3;
+  // ListSessions は id の形から埋め、どの agent とも分からない id は UNSPECIFIED のまま返す。
+  // RequestResume に UNSPECIFIED で届いた鍵は、この欄より前の送り手が置いた Claude Code の
+  // ものとして読む。
+  AgentKind agent = 4;
+}
+
+// どの agent の session か。
+enum AgentKind {
+  AGENT_KIND_UNSPECIFIED = 0;
+  AGENT_KIND_CLAUDE_CODE = 1;
+  AGENT_KIND_DEVIN = 2;
 }
 
 // event から導出した session の姿。どの値も「観測したもの」であって、集計や推定は
@@ -74,6 +86,23 @@ message Session {
   // そのマシンの ccx-agent が送った、動いている session の一覧 (ingest.proto の PRODUCER_CCX_AGENT_RUNNING) から
   // 読んだ状態。
   Liveness liveness = 10;
+
+  // 何を頼まれ、最後に何と答えたか。会話の event が 1 件も届いていなければ未設定。
+  SessionDigest digest = 11;
+}
+
+// session の会話の抜き書き。hook の payload (UserPromptSubmit の prompt、Stop の
+// last_assistant_message) をそのまま写したもので、要約や推定はしない。heartbeat の往復は
+// 会話ではないので、どの値にも入れない。本文は頭の 300 文字までで、切ったときは末尾が「…」。
+message SessionDigest {
+  // 最初に頼んだこと。届いていなければ空。
+  string first_prompt = 1;
+  // 最後の返答。届いていなければ空。
+  string last_reply = 2;
+  // 頼んだ回数。
+  uint32 turns = 3;
+  // 最後に頼んだか答えた時刻 (ccx-agent の時計)。Session.last_seen と違い heartbeat では動かない。
+  google.protobuf.Timestamp last_talked = 4;
 }
 
 // 動いているか。読むのは (machine, user) の最新の一覧だけで、hook の event からは推定しない。

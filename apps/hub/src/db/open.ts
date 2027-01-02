@@ -4,6 +4,7 @@ import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
 import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 
+import { buildSessionDigest, markDigested } from "../digest.ts";
 import { markSummarized } from "../store.ts";
 import * as schema from "./schema.ts";
 
@@ -45,6 +46,10 @@ export function openDb(path: string): Db {
       if (!hadSummary || mark === null) buildSessionSummary(tx);
       else catchUpSessionSummary(sqlite, tx, mark.n);
       markSummarized(tx);
+      const digested = sqlite.query("SELECT last_event_rowid AS n FROM session_digest_mark WHERE id = 1").get() as { n: number } | null;
+      if (digested === null) buildSessionDigest(sqlite, tx);
+      else for (const keys of keysAfter(sqlite, digested.n)) buildSessionDigest(sqlite, tx, keys);
+      markDigested(tx);
     },
     { behavior: "immediate" },
   );
@@ -59,13 +64,20 @@ export function openDb(path: string): Db {
  * を rowid の B-tree で引くだけ
  */
 function catchUpSessionSummary(sqlite: Database, tx: Pick<Db, "run">, after: number): void {
+  for (const keys of keysAfter(sqlite, after)) buildSessionSummary(tx, keys);
+}
+
+/** rowid が after より後の event に出てくる session を、KEY_CHUNK 件ずつ返す */
+function keysAfter(sqlite: Database, after: number): SessionKey[][] {
   const keys = sqlite
     .query(`SELECT DISTINCT machine, os_user, session_id FROM events WHERE rowid > ?`)
     .all(after) as SessionKey[];
-  for (let i = 0; i < keys.length; i += KEY_CHUNK) buildSessionSummary(tx, keys.slice(i, i + KEY_CHUNK));
+  const chunks: SessionKey[][] = [];
+  for (let i = 0; i < keys.length; i += KEY_CHUNK) chunks.push(keys.slice(i, i + KEY_CHUNK));
+  return chunks;
 }
 
-type SessionKey = { machine: string; os_user: string; session_id: string };
+export type SessionKey = { machine: string; os_user: string; session_id: string };
 
 /** 1 文に入れる session の数。1 件に 3 個の変数を使うので 1 文 1,500 個ほどで、SQLite の 1 文の上限 (3.32 以降 32,766) に収まる */
 const KEY_CHUNK = 500;

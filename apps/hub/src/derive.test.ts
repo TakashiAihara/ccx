@@ -5,7 +5,7 @@ import { derive } from "./derive.ts";
 const enc = (s: string) => new TextEncoder().encode(s);
 
 describe("derive", () => {
-  test("実際の hook payload から 4 つの値を取り出す", () => {
+  test("実際の hook payload から値を取り出す", () => {
     const d = derive(
       enc(
         JSON.stringify({
@@ -14,6 +14,7 @@ describe("derive", () => {
           cwd: "/home/dev/repo",
           transcript_path: "/home/dev/.claude/projects/x/y.jsonl",
           permission_mode: "bypassPermissions",
+          last_assistant_message: "done",
         }),
       ),
     );
@@ -23,6 +24,8 @@ describe("derive", () => {
       hookEventName: "Stop",
       cwd: "/home/dev/repo",
       transcriptPath: "/home/dev/.claude/projects/x/y.jsonl",
+      prompt: "",
+      lastAssistantMessage: "done",
     });
   });
 

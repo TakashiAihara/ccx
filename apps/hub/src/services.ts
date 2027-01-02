@@ -4,6 +4,7 @@ import { Code, ConnectError, type ServiceImpl } from "@connectrpc/connect";
 import type { Db } from "./db/open.ts";
 import { IngestService } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 import { FleetService, Liveness } from "@ccx/proto/ccx/v1/fleet_pb.ts";
+import { agentKindOf } from "./digest.ts";
 import { ingest, listEvents, listSessions, UnreadableRunningList, type IncomingEvent, type SessionRow } from "./store.ts";
 
 /** fleet.proto の既定と上限。0 は「指定なし」なので既定に落ちる。 */
@@ -83,6 +84,7 @@ export function fleetImpl(db: Db, now: () => number = Date.now): ServiceImpl<typ
             machine: s.machine,
             user: s.user,
             sessionId: s.sessionId,
+            agent: agentKindOf(s.sessionId),
           },
           firstSeen: timestampFromMs(s.firstSeenMs),
           lastSeen: timestampFromMs(s.lastSeenMs),
@@ -93,6 +95,15 @@ export function fleetImpl(db: Db, now: () => number = Date.now): ServiceImpl<typ
           lastHook: s.lastHook,
           state: s.state ? { $typeName: "ccx.v1.SessionState" as const, ...s.state } : undefined,
           liveness: toLiveness(s.liveness),
+          digest: s.digest
+            ? {
+                $typeName: "ccx.v1.SessionDigest" as const,
+                firstPrompt: s.digest.firstPrompt,
+                lastReply: s.digest.lastReply,
+                turns: s.digest.turns,
+                lastTalked: timestampFromMs(s.digest.lastTalkedMs),
+              }
+            : undefined,
         })),
       };
     },

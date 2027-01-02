@@ -150,8 +150,16 @@ configuration. Hand the token only to those who may open sessions elsewhere.
 The center, the agents and the CLI of one release go together: no release before this one had
 the resume concern, and the claim token and the request phases are new in the same change.
 
-The center serves a page at `/ui` over the same list: label, task, cwd, machine, user and age per
-stopped session, a filter, and an Open button per row. The list is the newest 500; when it comes
+The center serves a page at `/ui` over the same list: label, what was first asked, the last answer,
+the number of turns, task, cwd, machine, user and age per stopped session, a filter over those, and an
+Open button per row. The asked and answer texts are the first 300 characters of the hook payloads
+(`UserPromptSubmit`'s `prompt`, `Stop`'s `last_assistant_message`), copied as they came: nothing is
+summarized or judged. Heartbeat turns are left out of the texts, the turn count and "last talked"; a
+heartbeat's answer is told by being only `.`. The center keeps them in `session_digest`, a copy it can
+rebuild from the events, keyed by agent kind as well as machine, user and session id. Devin sessions
+reach the center too (it is inferred that Devin runs the hooks in Claude Code's settings). The running
+list counts only Claude Code processes and `ccx session resume` opens only Claude Code, so a Devin row
+says ccx cannot tell whether it is running, and has Open turned off. The list is the newest 500; when it comes
 back full the page says so, and the filter only searches those 500. A row's phase comes from the
 newest request for its session. Above the list, "Recent requests" shows the last 50 requests
 (`ListResumeRequests`), so a session that opened and left the list keeps its result there. The page

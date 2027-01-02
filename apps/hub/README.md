@@ -88,11 +88,14 @@ curl -s -X POST http://127.0.0.1:8791/ccx.v1.FleetService/ListSessions \
 
 ## 保存
 
-sqlite (`bun:sqlite` + Drizzle)。テーブルは `events` の 1 つだけ。
+sqlite (`bun:sqlite` + Drizzle)。session の真実源は `events` の 1 つだけ。
 
 session は行として持たず、event から `GROUP BY` で導く。session テーブルを別に持つと
 2 つ目の真実源になり、raw と食い違ったときにどちらが正か言えなくなる。パーサを直せば
 一覧もその場で直る、という性質もこの形から来ている。
+
+ただし一覧を速く返すための写しが 2 つある。`session_summary` (時刻・件数・cwd など) と `session_digest`
+(最初に頼んだこと・最後の返答・回数)。どちらも `events` から作り直せて、食い違えば `events` が正。
 
 重複排除は `event_id` (ccx-agent が採番する UUIDv7)。転送は at-least-once なので、同じ
 event が二度届くのは異常ではなく正常系。

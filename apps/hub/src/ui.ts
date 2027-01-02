@@ -104,6 +104,32 @@ export const UI_SCRIPT = String.raw`(() => {
     return e;
   }
 
+  // one labelled line of the conversation. The CSS cuts it at two lines; the title holds all the center sent
+  function talkLine(name) {
+    const line = document.createElement("div");
+    line.className = "line";
+    const key = document.createElement("span");
+    key.className = "key";
+    key.textContent = name;
+    const text = document.createElement("span");
+    text.className = "text";
+    line.append(key, text);
+    return { line, text };
+  }
+
+  function setTalk(t, text) {
+    t.line.hidden = !text;
+    t.text.textContent = text;
+    t.text.title = text;
+  }
+
+  // the ccx-agent counts only Claude Code processes as running, and only a Claude Code session can be opened
+  function cannotOpen(agent) {
+    if (agent === "AGENT_KIND_CLAUDE_CODE") return "";
+    if (agent === "AGENT_KIND_DEVIN") return "ccx cannot tell whether a Devin session is running, and cannot open one yet";
+    return "the id is not one of a known agent, so ccx cannot open this session";
+  }
+
   function showGate(msg) {
     newGen();
     app.hidden = true;
@@ -150,7 +176,14 @@ export const UI_SCRIPT = String.raw`(() => {
     row.note.className = "state";
     const open = document.createElement("td");
     open.append(row.btn, row.note);
-    row.label = td("", "wrap");
+    row.name = document.createElement("div");
+    row.name.className = "name";
+    row.asked = talkLine("asked");
+    row.answer = talkLine("last answer");
+    row.facts = document.createElement("div");
+    row.facts.className = "facts";
+    row.label = td("", "talk");
+    row.label.append(row.name, row.asked.line, row.answer.line, row.facts);
     row.task = td("", "wrap");
     row.cwd = td("", "wrap");
     row.machine = td("");
@@ -169,11 +202,22 @@ export const UI_SCRIPT = String.raw`(() => {
     const latest = requests.find((r) => rowKey(r.key) === rk && !(msOf(r.requestedAt) < msOf(s.lastSeen)));
     const status = latest ? statusOf(latest) : { text: "", open: true };
     const err = rowErr.get(rk) || "";
+    const agent = s.key.agent === "AGENT_KIND_DEVIN" ? "Devin" : "";
+    const refusal = cannotOpen(s.key.agent);
+    const note = refusal || err || status.text;
+    const d = s.digest || {};
     row.s = s;
-    row.note.textContent = err || status.text;
-    row.note.hidden = !(err || status.text);
-    row.btn.disabled = busy.has(rk) || !status.open;
-    row.label.textContent = st.label || "-";
+    row.note.textContent = note;
+    row.note.hidden = !note;
+    row.btn.disabled = refusal !== "" || busy.has(rk) || !status.open;
+    row.name.textContent = st.label || "-";
+    setTalk(row.asked, d.firstPrompt || "");
+    setTalk(row.answer, d.lastReply || "");
+    // proto3 JSON leaves out a zero count
+    const turns = d.turns || 0;
+    row.facts.textContent = d.lastTalked
+      ? [agent, turns + (turns === 1 ? " turn" : " turns"), "last talked " + ago(d.lastTalked) + " ago"].filter(Boolean).join(" · ")
+      : [agent, "no conversation reached the center"].filter(Boolean).join(" · ");
     row.task.textContent = st.task || "";
     row.cwd.textContent = s.cwd || "";
     row.machine.textContent = s.key.machine;
@@ -181,7 +225,7 @@ export const UI_SCRIPT = String.raw`(() => {
     row.seen.textContent = ago(s.lastSeen);
     row.sid.textContent = s.key.sessionId.slice(0, 8);
     row.sid.title = s.key.sessionId;
-    const hay = [st.label, st.task, s.cwd, s.key.machine, s.key.user, s.key.sessionId];
+    const hay = [st.label, d.firstPrompt, d.lastReply, st.task, s.cwd, s.key.machine, s.key.user, s.key.sessionId];
     row.tr.hidden = q !== "" && !hay.some((v) => (v || "").toLowerCase().includes(q));
   }
 
@@ -463,6 +507,12 @@ th, td {
 }
 th { color: var(--muted); font-weight: 600; }
 td.wrap { white-space: normal; overflow-wrap: anywhere; max-width: 28rem; }
+td.talk { white-space: normal; overflow-wrap: anywhere; min-width: 22rem; max-width: 40rem; }
+.name { font-weight: 600; }
+.line { display: flex; gap: 8px; margin-top: 2px; }
+.key { flex: 0 0 5.5rem; color: var(--muted); font-size: 12px; line-height: 21px; }
+.text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; }
+.facts { margin-top: 2px; font-size: 12px; color: var(--muted); }
 .state { margin-top: 4px; font-size: 12px; color: var(--muted); white-space: normal; overflow-wrap: anywhere; max-width: 22rem; }
 </style>
 </head>
@@ -480,7 +530,7 @@ td.wrap { white-space: normal; overflow-wrap: anywhere; max-width: 28rem; }
 
 <section id="app" hidden>
   <div class="bar">
-    <input id="search" type="search" placeholder="filter by label, task, cwd, machine, user or session id" aria-label="filter">
+    <input id="search" type="search" placeholder="filter by label, asked, last answer, task, cwd, machine, user or session id" aria-label="filter">
     <button id="refresh" type="button">Refresh</button>
     <button id="forget" type="button">Forget token</button>
   </div>
@@ -510,13 +560,13 @@ td.wrap { white-space: normal; overflow-wrap: anywhere; max-width: 28rem; }
       <thead>
         <tr>
           <th>Open</th>
-          <th>label</th>
+          <th>session</th>
           <th>task</th>
           <th>cwd</th>
           <th>machine</th>
           <th>user</th>
           <th>last seen</th>
-          <th>session</th>
+          <th>id</th>
         </tr>
       </thead>
       <tbody id="rows"></tbody>

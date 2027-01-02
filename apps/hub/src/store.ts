@@ -5,6 +5,7 @@ import { Producer } from "@ccx/proto/ccx/v1/ingest_pb.ts";
 import type { Db } from "./db/open.ts";
 import { agentEndpoints, agentRunning, events } from "./db/schema.ts";
 import { derive } from "./derive.ts";
+import { digest, isDigestAtTail, markDigested, readDigests, type SessionDigest } from "./digest.ts";
 
 export type IncomingEvent = {
   eventId: string;
@@ -46,6 +47,8 @@ export type SessionRow = {
   state: SessionState | null;
   /** その (machine, user) の最新の「動いている一覧」から読んだ状態 (#261) */
   liveness: "running" | "stopped" | "unknown";
+  /** 何を頼まれ、最後に何と答えたか (digest.ts)。会話の event が 1 件も無ければ null */
+  digest: SessionDigest | null;
 };
 
 export type SessionState = {
@@ -121,6 +124,8 @@ export function ingest(db: Db, batch: IncomingEvent[], nowMs = Date.now()): numb
         hookEventName: d.hookEventName,
         cwd: d.cwd,
         transcriptPath: d.transcriptPath,
+        prompt: d.prompt,
+        lastAssistantMessage: d.lastAssistantMessage,
       };
     });
 
@@ -129,10 +134,11 @@ export function ingest(db: Db, batch: IncomingEvent[], nowMs = Date.now()): numb
     // 目印が events の末尾に居るときだけ、この ingest の後で末尾まで進める。末尾に居ないなら、目印の後に他の版の center が
     // 書いた行があるので、進めるとその行を数えないまま越えてしまう。進めずに置けば次の起動で作り直す (#340)
     const caughtUp = tx.all<{ ok: number }>(sql`SELECT (SELECT last_event_rowid FROM session_summary_mark WHERE id = 1) = (SELECT coalesce(max(rowid), 0) FROM events) AS ok`)[0]?.ok === 1;
+    const digestCaughtUp = isDigestAtTail(tx);
     for (let i = 0; i < rows.length; i += CHUNK) {
       const inserted = tx
         .insert(events)
-        .values(rows.slice(i, i + CHUNK))
+        .values(rows.slice(i, i + CHUNK).map(({ prompt: _p, lastAssistantMessage: _r, ...row }) => row))
         .onConflictDoNothing()
         .returning({ id: events.eventId })
         .all();
@@ -142,10 +148,13 @@ export function ingest(db: Db, batch: IncomingEvent[], nowMs = Date.now()): numb
       const fresh = new Set(inserted.map((x) => x.id));
       for (const r of rows.slice(i, i + CHUNK)) {
         if (!fresh.delete(r.eventId)) continue;
-        if (r.producer === Producer.CLAUDE_CODE_HOOK && r.sessionId !== "") summarize(tx, r);
+        if (r.producer !== Producer.CLAUDE_CODE_HOOK || r.sessionId === "") continue;
+        summarize(tx, r);
+        digest(tx, r);
       }
     }
     if (rows.length > 0 && caughtUp) markSummarized(tx);
+    if (rows.length > 0 && digestCaughtUp) markDigested(tx);
     // 同じ (machine, user) が同じバッチに 2 つあれば、後のものが残る
     for (const l of lists) {
       const ids = JSON.stringify(parseSessionIds(l));
@@ -330,7 +339,7 @@ export function listSessions(db: Db, f: ListSessionsFilter): SessionRow[] {
   const nowMs = f.nowMs ?? Date.now();
   const states = latestStates(db, rows);
   const lists = freshRunning(db, rows, nowMs);
-  const sessions = rows.map((r) => ({
+  const sessions: Omit<SessionRow, "digest">[] = rows.map((r) => ({
     machine: r.machine,
     user: r.os_user,
     sessionId: r.session_id,
@@ -345,8 +354,10 @@ export function listSessions(db: Db, f: ListSessionsFilter): SessionRow[] {
     liveness: livenessOf(lists.get(`${r.machine}\0${r.os_user}`), r.session_id),
   }));
 
-  if (!f.stoppedOnly) return sessions;
-  return sessions.filter((s) => s.liveness === "stopped" && s.state?.archived !== true).slice(0, f.limit);
+  // 抜き書きは返す行の分だけを引く。stoppedOnly では絞る前の全 session がここまで来る
+  const listed = f.stoppedOnly ? sessions.filter((s) => s.liveness === "stopped" && s.state?.archived !== true).slice(0, f.limit) : sessions;
+  const digests = readDigests(db, listed);
+  return listed.map((s, i) => ({ ...s, digest: digests[i]! }));
 }
 
 /**

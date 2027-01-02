@@ -8,6 +8,7 @@
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { expect, test } from "bun:test";
 
+import { AgentKind } from "@ccx/proto/ccx/v1/fleet_pb.ts";
 import { ResumeOutcome, type ResumeRequest } from "@ccx/proto/ccx/v1/resume_pb.ts";
 
 import { isRemote, ResumeError } from "./resume.ts";
@@ -20,7 +21,7 @@ function req(over: Partial<ResumeRequest> = {}): ResumeRequest {
   return {
     $typeName: "ccx.v1.ResumeRequest",
     id: "req-1",
-    key: { $typeName: "ccx.v1.SessionKey", ...KEY },
+    key: { $typeName: "ccx.v1.SessionKey", ...KEY, agent: AgentKind.CLAUDE_CODE },
     force: false,
     requestedAt: timestampFromMs(1_800_000_000_000),
     outcome: ResumeOutcome.UNSPECIFIED,
