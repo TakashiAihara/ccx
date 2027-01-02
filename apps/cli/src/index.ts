@@ -215,7 +215,7 @@ const landedNote = (branch: string, l: Landed) =>
 
 repodir
   .command("gc")
-  .description("Reclaim repodirs that hold no work. Dry run unless --yes is given.")
+  .description("Reclaim repodirs that hold no work and whose sessions have no transcript left here. Dry run unless --yes is given.")
   .option("-r, --repo <filter>", "only repositories whose path contains this")
   .option("--finished-only", "only reclaim repodirs that are marked done, or whose goal is closed")
   .option("--check-goal", "ask gh whether the linked issue is closed / the PR is merged")
@@ -278,7 +278,7 @@ repodir
   .command("rm")
   .description("Remove one repodir, refusing to destroy work")
   .argument("<selector>", "a dir-id (or a unique prefix of one), or the repodir's path as rd ls prints it")
-  .option("-f, --force", "remove even if it holds uncommitted or unpushed work")
+  .option("-f, --force", "remove even if it holds uncommitted or unpushed work, or a session's transcript is still here (which stays)")
   .action(async (selector: string, o) => {
     const cfg = await loadConfig();
     const infos = await scanRepodirs(cfg);

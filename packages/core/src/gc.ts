@@ -21,6 +21,12 @@ export function blockers(info: RepodirInfo): string[] {
   const out: string[] = [];
 
   if (info.session.active) out.push("a session is active");
+  // 閉じただけの session は、repodir が無くなると元の cwd で再開できない (#371)
+  const ids = info.session.sessionIds;
+  if (ids === null) out.push("cannot determine whether session transcripts are still on this machine");
+  else if (ids.length > 0) {
+    out.push(`transcripts of ${ids.length} session(s) are still on this machine: ${ids.map((i) => i.slice(0, 8)).join(", ")} (to free it: ccx tr push <id>..., then ccx tr prune <id>...)`);
+  }
   if (info.processes.length > 0) {
     const ps = info.processes.map((p) => `${p.pid} ${p.command}`).join(", ");
     out.push(`${info.processes.length} process(es) have their cwd in it: ${ps}`);

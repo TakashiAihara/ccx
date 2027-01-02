@@ -82,7 +82,7 @@ This keeps the deterministic layer honest. The moment a daemon starts advising, 
 
 ## The invariant everything rests on
 
-**The central pieces may be absent, and the local thing still works.** No ccx-agent, no hub, no broker — `ccx repodir new` still creates a repodir; `ccx repodir gc` still reclaims one. A command that failed because a daemon was down would break the one promise the whole design keeps everywhere else. The centre adds visibility across machines; it is never a dependency for acting on one.
+**The central pieces may be absent, and the local thing still works.** No ccx-agent, no hub, no broker — `ccx repodir new` still creates a repodir; `ccx repodir gc` still reclaims one (but not one whose sessions' transcripts are still here: freeing those needs the store, `repodir.md`, #371). A command that failed because a daemon was down would break the one promise the whole design keeps everywhere else. The centre adds visibility across machines; it is never a dependency for acting on one.
 
 ## How to use this document
 

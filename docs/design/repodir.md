@@ -238,10 +238,29 @@ an afterthought.
 
 A repodir may be deleted when **all** of the following hold:
 
-- no active session
+- no active session, and no transcript of its sessions left on this machine
 - the working tree is clean
 - there are no unpushed commits, on **any** local branch
 - there are no stashes
+
+`ccx session resume` opens a closed session only in the directory it ran in (`resume.md`). So a repodir
+stays for as long as this machine holds the transcript of any Claude Code session that was started in
+it or in a directory inside it, however long ago it ended (#371). It becomes removable once the
+transcript is in the store and gone from here: `ccx tr push <id>...`, then `ccx tr prune <id>...`, which says why when
+it refuses one (`transcript-store.md`). Claude Code also deletes old transcripts itself
+(`cleanupPeriodDays`), and that frees the repodir too. Without a store there is nowhere to push to;
+`rd rm --force` removes the repodir and leaves the transcript.
+
+What this does not see:
+
+- a session that came from another machine with `ccx tr pull` and went on in the repodir made for it:
+  its transcript stays under the directory it was first started in
+- transcripts under a config directory other than `CLAUDE_CONFIG_DIR` and `~/.claude`
+- Devin's sessions (#349)
+
+`ccx tr` works on one config directory at a time, `CLAUDE_CONFIG_DIR` when it is set, else `~/.claude`,
+so set it to the one that holds the transcript. If a transcript directory exists but cannot be read,
+the repodir is kept.
 
 Looking only at the current branch is not enough: switch back to `main` after committing elsewhere and
 the repodir looks empty while still holding the only copy of that work (#370). But in a repository that
