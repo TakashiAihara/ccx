@@ -12,7 +12,7 @@ import { openDb } from "@ccx/hub/src/db/open.ts";
 import { ObjectStore } from "@ccx/hub/src/objects.ts";
 import { createApp } from "@ccx/hub/src/server.ts";
 
-import { encodeCwd, localTranscripts, TranscriptClient, writeDeclared, type TranscriptStore } from "@ccx/core";
+import { devinPaths, encodeCwd, localDevinTranscripts, localTranscripts, pushDevin, TranscriptClient, writeDeclared, type TranscriptStore } from "@ccx/core";
 
 import { openDuckDB } from "./duckdb.ts";
 import { SEARCH_VIEW_COLUMNS } from "./transcript.ts";
@@ -645,5 +645,67 @@ describe("search: embedded DuckDB over the store", () => {
     const r = await ccx("anything");
     expect(r.code).toBe(1);
     expect(r.err).toContain("no transcripts yet");
+  });
+});
+
+describe("search: Devin CLI transcripts (#349)", () => {
+  const DEVIN = "aback-ring";
+  const S = {
+    rules: { step_id: 1, source: "system", timestamp: "2026-12-30T00:00:00Z", message: "house rules mention ctstream-consumer" },
+    ask: { step_id: 2, source: "user", timestamp: "2026-11-27T00:00:01Z", message: "ctstream-consumer を止めて" },
+    run: { step_id: 3, source: "agent", timestamp: "2026-11-27T00:00:02Z", message: "", tool_calls: [{ tool_call_id: "t", function_name: "exec", arguments: { command: "systemctl stop CTSTREAM-CONSUMER" } }] },
+  };
+  /** steps を持つ記録を 1 回 push する */
+  async function pushSteps(id: string, steps: unknown[], to = store): Promise<void> {
+    const paths = devinPaths({ XDG_DATA_HOME: join(home, "data") });
+    await Bun.write(join(paths.transcripts, `${id}.json`), JSON.stringify({ schema_version: "ATIF-v1.7", session_id: id, agent: { name: "devin", version: "1" }, steps }));
+    const t = (await localDevinTranscripts(paths)).find((x) => x.sessionId === id)!;
+    await pushDevin(new TranscriptClient(to, { machine: "host-a", user: "alice" }), t, { home, paths });
+  }
+
+  test("one search covers both agents: a tool call's argument hits, a step kept in two copies hits once, instructions come last", async () => {
+    await pushSteps(DEVIN, [S.rules, S.ask]);
+    // 縮んだ後の写し: rules は前の写しにだけ、ask は両方にある
+    await pushSteps(DEVIN, [S.ask, S.run]);
+    const hit = await ccx("ctstream-consumer", "--json");
+    expect([hit.code, hit.err]).toEqual([0, ""]);
+    const rows = JSON.parse(hit.out) as { session_id: string; machine: string; type: string; snippet: string }[];
+    expect(rows.map((r) => [r.session_id, r.machine, r.type])).toEqual([
+      [DEVIN, "host-a", "devin.agent"],
+      [DEVIN, "host-a", "devin.user"],
+      [DEVIN, "host-a", "devin.system"],
+    ]);
+    expect(rows[0]!.snippet).toContain("systemctl stop CTSTREAM-CONSUMER");
+    // Claude Code の記録も同じ検索で当たる
+    expect((JSON.parse((await ccx("needle-alpha", "--json")).out) as { session_id: string }[]).map((r) => r.session_id)).toEqual([SID]);
+    // 短い表でも Devin の名前は切らない
+    expect((await ccx("ctstream-consumer")).out).toContain(`${DEVIN} `);
+  }, 20_000);
+
+  test("-s takes a Devin session by its whole name only, and lines / transcripts stay Claude Code's", async () => {
+    await pushSteps(DEVIN, [S.ask]);
+    await pushSteps(`${DEVIN}er`, [S.ask]);
+    await writeDeclared(`${DEVIN}er`, { label: "not this one" }, home);
+    await pushSteps(`${DEVIN}er`, [S.ask]);
+    const one = await openDuckDB(store, { session: DEVIN });
+    expect((await one.runAndReadAll("SELECT DISTINCT session_id FROM devin_steps")).getRowObjectsJson()).toEqual([{ session_id: DEVIN }]);
+    expect((await one.runAndReadAll("SELECT session_id FROM sessions")).getRowObjectsJson()).toEqual([]);
+    await expect(openDuckDB(store, { session: "aback" })).rejects.toThrow("no transcripts yet");
+
+    const all = await openDuckDB(store, { withTranscripts: true });
+    expect((await all.runAndReadAll("SELECT DISTINCT session_id FROM lines ORDER BY 1")).getRowObjectsJson()).toEqual([{ session_id: SID }, { session_id: SID2 }]);
+    expect((await all.runAndReadAll("SELECT count(*)::INT AS n FROM transcripts")).getRowObjects()[0]).toEqual({ n: 3 });
+    // `history` 等の JSON を step と読まない
+    expect((await all.runAndReadAll("SELECT DISTINCT file FROM devin_steps")).getRowObjectsJson()).toEqual([{ file: "transcript.json" }]);
+  });
+
+  test("a store that holds only Devin transcripts is searched, and a broken one drops out alone", async () => {
+    const only: TranscriptStore = { ...store, prefix: "devin/" };
+    await pushSteps(DEVIN, [S.ask], only);
+    await Bun.write(join(root, "ccx", "devin", "transcripts", "machine=host-a", "user=alice", "session_id=broken-one", "transcript.json"), '{"steps":[');
+    const c = await openDuckDB(only);
+    expect((await c.runAndReadAll("SELECT session_id, json->>'source' AS source FROM devin_steps")).getRowObjectsJson()).toEqual([{ session_id: DEVIN, source: "user" }]);
+    expect((await c.runAndReadAll("SELECT count(*)::INT AS n FROM lines")).getRowObjects()[0]).toEqual({ n: 0 });
+    await expect(openDuckDB(only, { withTranscripts: true })).rejects.toThrow("query `devin_steps` instead");
   });
 });

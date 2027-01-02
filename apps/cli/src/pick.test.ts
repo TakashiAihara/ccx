@@ -49,8 +49,8 @@ function info(dirId: string, task: string | undefined, over: Partial<RepodirInfo
     meta: task === undefined ? null : ({ initialTask: task } as RepodirInfo["meta"]),
     state: null,
     problems: [],
-    git: { branch: "main", dirty: false, unpushed: 0, hasUpstream: true, stashes: 0 },
-    session: { active: false, lastActivity: null, transcripts: 0 },
+    git: { branch: "main", dirty: false, unpushed: 0, unpushedBranches: [], hasUpstream: true, stashes: 0 },
+    session: { active: false, lastActivity: null, transcripts: 0, sessionIds: [] },
     processes: [],
     ...over,
   };

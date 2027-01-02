@@ -10,13 +10,23 @@
 
 import { rm } from "node:fs/promises";
 
-import type { RepodirInfo } from "./scan.ts";
+import type { Config } from "./config.ts";
+import { defaultBranch } from "./git.ts";
+import { unpushedLanded, type Landed } from "./landed.ts";
+import { mirrorPath } from "./mirror.ts";
+import { rereadRepodir, type RepodirInfo, type UnpushedBranch } from "./scan.ts";
 
 /** 削除してはいけない理由。空なら削除して安全。 */
 export function blockers(info: RepodirInfo): string[] {
   const out: string[] = [];
 
   if (info.session.active) out.push("a session is active");
+  // 閉じただけの session は、repodir が無くなると元の cwd で再開できない (#371)
+  const ids = info.session.sessionIds;
+  if (ids === null) out.push("cannot determine whether session transcripts are still on this machine");
+  else if (ids.length > 0) {
+    out.push(`transcripts of ${ids.length} session(s) are still on this machine: ${ids.map((i) => i.slice(0, 8)).join(", ")} (to free it: ccx tr push <id>..., then ccx tr prune <id>...)`);
+  }
   if (info.processes.length > 0) {
     const ps = info.processes.map((p) => `${p.pid} ${p.command}`).join(", ");
     out.push(`${info.processes.length} process(es) have their cwd in it: ${ps}`);
@@ -24,9 +34,40 @@ export function blockers(info: RepodirInfo): string[] {
   if (info.git.dirty) out.push("the working tree is dirty");
   if (info.git.unpushed === null) out.push("cannot determine whether commits are pushed");
   else if (info.git.unpushed > 0) out.push(`${info.git.unpushed} unpushed commit(s)`);
+  if (info.git.unpushedBranches === null) out.push("cannot determine whether other local branches are pushed");
+  else {
+    // 中身が上流に入ったと確かめたものだけ除く。まだ確かめていない (landed が無い) ものは止める。
+    // 今のブランチは、入っていても止める (unpushed > 0 と同じ扱い。ローカルのブランチを upstream にしているとこちらに出る)
+    const lost = info.git.unpushedBranches.filter((b) => !b.landed?.landed || b.branch === info.git.branch);
+    if (lost.length > 0) out.push(`unpushed commit(s) on local branch(es): ${lost.map((b) => `${b.branch} (${b.commits})`).join(", ")}`);
+  }
   if (info.git.stashes > 0) out.push(`${info.git.stashes} stash(es)`);
 
   return out;
+}
+
+/** 未 push の commit の中身が上流に入っているか (#220)。branch が無ければ HEAD。調べられなければ「入っていない」 */
+export async function checkLanded(cfg: Config, info: RepodirInfo, branch?: UnpushedBranch): Promise<Landed> {
+  try {
+    const mirror = mirrorPath(cfg, info.spec);
+    const head = await defaultBranch(mirror).catch(() => "");
+    return await unpushedLanded(info.path, {
+      branch,
+      baseBranch: info.meta?.baseBranch,
+      mirror: head ? { path: mirror, branch: head } : undefined,
+    });
+  } catch (e) {
+    return { landed: false, how: `could not check: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`, missing: [] };
+  }
+}
+
+/**
+ * 他のブランチの未 push commit について、中身が上流に入っているかを info に書き込む (#370)。
+ * squash merge の repo では merge 済みのブランチがどれも未 push に見えるので、これを見ないと何も回収できない。
+ * 1 ブランチずつ: 履歴を歩く git を同時に走らせない
+ */
+export async function checkBranches(cfg: Config, info: RepodirInfo): Promise<void> {
+  for (const b of info.git.unpushedBranches ?? []) b.landed ??= await checkLanded(cfg, info, b);
 }
 
 export const isSafeToRemove = (info: RepodirInfo) => blockers(info).length === 0;
@@ -103,6 +144,11 @@ export type PlanOptions = {
   minAgeMs?: number;
   /** goal (Issue / PR) の状態を gh に問い合わせる */
   checkGoal?: boolean;
+  /**
+   * 未 push の commit を持つ他のブランチについて、中身が上流に入っているかを確かめる (checkBranches)。
+   * 渡さなければ、そういうブランチのある repodir はすべて残る
+   */
+  checkBranches?: (info: RepodirInfo) => Promise<void>;
 };
 
 export type Plan = {
@@ -115,15 +161,21 @@ export async function plan(infos: RepodirInfo[], opts: PlanOptions = {}): Promis
   const keep: Candidate[] = [];
 
   for (const info of infos) {
-    const b = blockers(info);
+    let b = blockers(info);
 
     let f = finishedByMarker(info);
     if (!f.finished && opts.checkGoal) f = await finishedByGoal(info);
 
-    const c: Candidate = { info, blockers: b, finished: f.reason };
-
     const tooYoung =
       opts.minAgeMs !== undefined && Date.now() - info.created.getTime() < opts.minAgeMs;
+
+    // 履歴を歩くので、答えが結果を変えるとき (他に残す理由が無いとき) だけ見る
+    if (opts.checkBranches && b.length === 1 && info.git.unpushedBranches?.length && !tooYoung && (f.finished || !opts.finishedOnly)) {
+      await opts.checkBranches(info);
+      b = blockers(info);
+    }
+
+    const c: Candidate = { info, blockers: b, finished: f.reason };
 
     if (b.length > 0 || tooYoung || (opts.finishedOnly && !f.finished)) {
       if (tooYoung) c.blockers = [...b, "younger than the minimum age"];
@@ -141,8 +193,8 @@ export async function plan(infos: RepodirInfo[], opts: PlanOptions = {}): Promis
 
 /**
  * 実際に削除する。plan を通していない info は受け付けない設計にはしていないので、
- * 呼ぶ側が plan().remove だけを渡すこと。plan を通さずに渡された候補への守りとして blockers を
- * もう一度見る (同じスナップショットを見るので、plan の後に始まった session は捕まえない)。
+ * 呼ぶ側が plan().remove だけを渡すこと。plan は repodir を順に調べて時間がかかりうる (履歴を歩く、gh に
+ * 聞く) ので、消す直前に 1 つずつ読み直し、その間に作業や session が始まっていれば消さない。
  * force は人が理由を見たうえで消すと決めたもの (rd rm --force) で、見直さない (#116)。
  * 戻り値は消したパス
  */
@@ -150,7 +202,7 @@ export async function reclaim(candidates: Candidate[], opts: { force?: boolean }
   const removed: string[] = [];
 
   for (const c of candidates) {
-    if (!opts.force && blockers(c.info).length > 0) continue;
+    if (!opts.force && (blockers(c.info).length > 0 || blockers(await rereadRepodir(c.info)).length > 0)) continue;
     await rm(c.info.path, { recursive: true, force: true });
     removed.push(c.info.path);
   }
