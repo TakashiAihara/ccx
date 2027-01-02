@@ -3,16 +3,27 @@ import type { Command } from "commander";
 import {
   claudeHome,
   createRepodir,
+  DEVIN_SESSION_ID,
+  devinPaths,
+  devinRunning,
   flagsOf,
   loadConfig,
+  localDevinTranscripts,
   localOrigin,
   localTranscripts,
   NoTranscriptStore,
   parseRepoSpec,
+  pruneDevin,
+  pullDevin,
+  pushDevin,
   readDeclared,
   runningSessionIds,
   TranscriptClient,
+  type DevinPaths,
+  type LocalDevinTranscript,
   type LocalTranscript,
+  type PruneResult,
+  type PushResult,
 } from "@ccx/core";
 
 import { humanSince, parseLimit, shortId, table } from "./format.ts";
@@ -24,6 +35,9 @@ import { reportState } from "./session-state.ts";
  * 対象は session id か選択子で受ける。`--ended` は観測 (動いていない全部)、`--archived`
  * は宣言 (`ccx session mark archived` が立っている全部)。両方付ければ AND (#127)。
  * 宣言された状態 (state.json) は push が運び、pull が手元の印に写す。
+ *
+ * Devin CLI の session も同じ選び方で対象になる (#349)。記録の形と動いているかの見方が違うので、
+ * 置く・消すの中身は core の devin-transcript.ts にある。
  */
 
 async function client() {
@@ -67,53 +81,98 @@ export type Selector = { ended?: boolean; archived?: boolean };
  * The ones taken out that way come back as skippedRunning, so prune can say which they were
  * (#144). A running session that --ended leaves out is not among them: --ended means "not
  * running", so the selector never matched it.
+ *
+ * Devin sessions come back apart, under devin: another file, another client call. Their ids are
+ * matched whole, never as a prefix (resolveSessionId). A caller that names its own home gets none
+ * unless it names Devin's place too, so a test never reaches the real one.
  */
 export async function select(
   ids: string[],
   sel: Selector,
-  opts: { home?: string; excludeRunning?: boolean } = {},
-): Promise<{ picked: LocalTranscript[]; running: Set<string>; skippedRunning: LocalTranscript[] }> {
+  opts: { home?: string; excludeRunning?: boolean; devin?: DevinPaths } = {},
+): Promise<{
+  picked: LocalTranscript[];
+  running: Set<string>;
+  skippedRunning: LocalTranscript[];
+  devin: { picked: LocalDevinTranscript[]; skippedRunning: LocalDevinTranscript[] };
+}> {
   const home = opts.home ?? claudeHome();
-  const [all, running] = await Promise.all([localTranscripts(home), runningSessionIds(home)]);
+  const devinAt = opts.devin ?? (opts.home === undefined ? devinPaths() : null);
+  const [all, running, devinAll] = await Promise.all([
+    localTranscripts(home),
+    runningSessionIds(home),
+    // 読めない Devin の置き場所で、Claude Code の session の push / prune を止めない
+    (devinAt ? localDevinTranscripts(devinAt) : Promise.resolve([])).catch((e: unknown): LocalDevinTranscript[] => {
+      console.error(`(Devin transcripts could not be listed: ${e instanceof Error ? e.message : String(e)})`);
+      process.exitCode = 1;
+      return [];
+    }),
+  ]);
   const skippedRunning: LocalTranscript[] = [];
+  const devin = { picked: [] as LocalDevinTranscript[], skippedRunning: [] as LocalDevinTranscript[] };
   if (ids.length) {
     const byId = new Map(all.map((t) => [t.sessionId, t]));
     const picked: LocalTranscript[] = [];
-    for (const id of ids) {
+    for (const given of ids) {
+      // どちらの id も小文字。同じ綴りで両方を見ないと、大文字で渡したときに衝突を見落とす
+      const id = given.toLowerCase();
       const exact = byId.get(id);
       const hits = exact ? [exact] : all.filter((x) => x.sessionId.startsWith(id));
+      const d = devinAll.find((x) => x.sessionId === id);
+      if (d) {
+        // `deadbeef-cafe` は UUID の先頭にも当たる。どちらかを黙って選ばない
+        if (hits.length) throw new Error(`${id} is a Devin session and also the prefix of ${hits.map((h) => h.sessionId).join(", ")}: give the full UUID`);
+        devin.picked.push(d);
+        continue;
+      }
       if (hits.length === 0) throw new Error(`no local transcript for session ${id}`);
       // 曖昧な prefix で prune すると意図しない session を消す。rd rm と同じく止まる
       if (hits.length > 1) throw new Error(`${id} matches ${hits.length} sessions: ${hits.map((h) => h.sessionId).join(", ")}`);
       picked.push(hits[0]!);
     }
-    return { picked, running, skippedRunning };
+    return { picked, running, skippedRunning, devin };
   }
   if (!sel.ended && !sel.archived) throw new Error("give session ids, or a selector: --ended (not running) / --archived (marked archived)");
+  // 読めない session は選ばない (archived か分からない)。他の session の選択は止めない
+  const isArchived = (id: string, live: boolean) =>
+    readDeclared(id, home).then(
+      (s) => s.archived,
+      (e: unknown) => {
+        console.error(`(${id}: skipped, declared state could not be read: ${e instanceof Error ? e.message : String(e)})`);
+        // prune would leave a running session alone either way, so not knowing whether it is
+        // archived loses nothing there and is no failure (as before #144, when it was not read)
+        if (!(opts.excludeRunning && live)) process.exitCode = 1;
+        return false;
+      },
+    );
   const picked: LocalTranscript[] = [];
   for (const t of all) {
-    if (sel.ended && running.has(t.sessionId)) continue;
-    if (sel.archived) {
-      // 読めない session は選ばない (archived か分からない)。他の session の選択は止めない
-      const archived = await readDeclared(t.sessionId, home).then(
-        (s) => s.archived,
-        (e: unknown) => {
-          console.error(`(${t.sessionId}: skipped, declared state could not be read: ${e instanceof Error ? e.message : String(e)})`);
-          // prune would leave a running session alone either way, so not knowing whether it is
-          // archived loses nothing there and is no failure (as before #144, when it was not read)
-          if (!(opts.excludeRunning && running.has(t.sessionId))) process.exitCode = 1;
-          return false;
-        },
-      );
-      if (!archived) continue;
-    }
-    if (opts.excludeRunning && running.has(t.sessionId)) {
+    const live = running.has(t.sessionId);
+    if (sel.ended && live) continue;
+    if (sel.archived && !(await isArchived(t.sessionId, live))) continue;
+    if (opts.excludeRunning && live) {
       skippedRunning.push(t);
       continue;
     }
     picked.push(t);
   }
-  return { picked, running, skippedRunning };
+  let unknown = 0;
+  for (const t of devinAll) {
+    const live = await devinRunning(t.sessionId, devinAt!);
+    // 動いているか分からないものは --ended に当てない。prune では消さない側に、pruneDevin が断る
+    if (sel.ended && live !== false) {
+      if (live === null) unknown += 1;
+      continue;
+    }
+    if (sel.archived && !(await isArchived(t.sessionId, live === true))) continue;
+    if (opts.excludeRunning && live) {
+      devin.skippedRunning.push(t);
+      continue;
+    }
+    devin.picked.push(t);
+  }
+  if (unknown) console.error(`(${unknown} Devin sessions left out: cannot tell whether they are running; give their ids to push them)`);
+  return { picked, running, skippedRunning, devin };
 }
 
 /** The columns `tr search --help` lists for each `--sql` view. `transcripts` has no list here: its columns are inferred per store */
@@ -121,6 +180,7 @@ export const SEARCH_VIEW_COLUMNS = {
   lines: ["session_id", "machine", "user", "json"],
   sessions: ["session_id", "machine", "user", "label", "task", "role", "archived", "metadata", "label_history", "label_recorded_at", "json"],
   history: ["session_id", "op", "machine", "user", "occurred_at", "pushed_by_machine", "pushed_by_user"],
+  devin_steps: ["session_id", "machine", "user", "file", "json"],
 } as const;
 
 const SEARCH_HELP = `
@@ -132,6 +192,9 @@ Views for --sql:
   sessions     ${SEARCH_VIEW_COLUMNS.sessions.join(", ")}
   history      ${SEARCH_VIEW_COLUMNS.history.join(", ")}
                machine / user did the op; pushed_by_* pushed the transcript
+  devin_steps  ${SEARCH_VIEW_COLUMNS.devin_steps.join(", ")}
+               one row per step of a Devin CLI session ($.source: user / agent / system); lines and transcripts
+               hold Claude Code only. A step kept in an earlier copy too (another file) is there twice
 
 Read a field out of a JSON column with a JSON path:
   ccx tr search --sql "select session_id, json->>'$.message.content' as content from lines where json->>'$.type' = 'user' limit 5"
@@ -145,22 +208,26 @@ export function registerTranscript(program: Command, VERSION: string): void {
 
   transcript
     .command("push")
-    .description("Copy local transcripts to the store (unchanged ones are skipped)")
+    .description("Copy local Claude Code and Devin CLI transcripts to the store (unchanged ones are skipped)")
     .argument("[session-id...]", "session ids (a unique prefix is enough)")
-    .option("--ended", "every local session that is not running")
+    .option("--ended", "every local session that is not running (Claude Code and Devin CLI)")
     .option("--archived", "every local session marked archived (ccx session mark archived)")
     .option("--dry-run", "say what would be pushed, unchanged or refused, and write nothing")
     .option("--force", "push even when another machine pushed last and the local copy does not continue it, or is behind it (its copy stays, but pull stops picking it)")
     .option("--json", "print as JSON")
     .action(async (ids: string[], o) => {
       const c = await client();
-      const { picked } = await select(ids, { ended: Boolean(o.ended), archived: Boolean(o.archived) });
+      const { picked, devin } = await select(ids, { ended: Boolean(o.ended), archived: Boolean(o.archived) });
+      const jobs = [
+        ...picked.map((t) => ({ sessionId: t.sessionId, run: () => c.push(t, claudeHome(), { force: Boolean(o.force), dryRun: Boolean(o.dryRun) }) })),
+        ...devin.picked.map((t) => ({ sessionId: t.sessionId, run: () => pushDevin(c, t, { dryRun: Boolean(o.dryRun) }) })),
+      ];
       const results = [];
-      for (const t of picked) {
+      for (const t of jobs) {
         // 1 件の失敗 (保存先が答えない等) で残りを止めない
-        let r: Awaited<ReturnType<typeof c.push>>;
+        let r: PushResult;
         try {
-          r = await c.push(t, claudeHome(), { force: Boolean(o.force), dryRun: Boolean(o.dryRun) });
+          r = await t.run();
         } catch (e) {
           const error = e instanceof Error ? e.message : String(e);
           console.error(`(${t.sessionId}: not pushed: ${error})`);
@@ -182,14 +249,14 @@ export function registerTranscript(program: Command, VERSION: string): void {
         if (!o.json) console.log(`${r.status.padEnd(9)} ${t.sessionId}  ${human(r.meta.size)}  ${flags ? `[${flags}]  ` : ""}${r.meta.cwd}`);
       }
       if (o.json) console.log(JSON.stringify(results, null, 2));
-      if (!o.json && picked.length === 0) console.error("nothing to push");
+      if (!o.json && jobs.length === 0) console.error("nothing to push");
       if (o.dryRun) console.error("(dry run: nothing was written)");
     });
 
   transcript
     .command("pull")
     .description("Fetch transcripts from the store so that `claude --resume <id>` works here")
-    .argument("<session-id...>", "full ids, or the unique prefixes that `ls` prints")
+    .argument("<session-id...>", "full ids, or the unique prefixes that `ls` prints (a Devin session: its whole name; only its transcript file is put back)")
     .option("--force", "replace a local transcript with the same id but different content (the local file is kept as .replaced-<time>)")
     .option("--no-repodir", "only install the transcript; do not create a repodir for the session's repo")
     .option("--json", "print as JSON (an array, one entry per id, like push and prune)")
@@ -285,6 +352,7 @@ export function registerTranscript(program: Command, VERSION: string): void {
         console.error(o.machine ? `nothing in the store from ${o.machine}` : "the store is empty");
         return;
       }
+      const anyDevin = withPull.some((m) => m.agent);
       const rows = withPull.map((m) => [
         shortId(m.sessionId),
         m.machine,
@@ -294,6 +362,7 @@ export function registerTranscript(program: Command, VERSION: string): void {
         `${humanSince(Date.parse(m.pushedAt))} ago`,
         m.lastPull ? `pulled on ${m.lastPull.machine} ${humanSince(Date.parse(m.lastPull.at))} ago` : "",
         m.cwd,
+        ...(anyDevin ? [m.agent ?? ""] : []),
         // 見出しの無い表で、隣の label (自由文) と読み分けられるよう名前を付ける
         m.state?.role ? `role:${m.state.role}` : "",
         m.state?.label ?? "",
@@ -303,7 +372,7 @@ export function registerTranscript(program: Command, VERSION: string): void {
 
   transcript
     .command("search")
-    .description("Search every transcript in the store with DuckDB (embedded)")
+    .description("Search every Claude Code and Devin CLI transcript in the store with DuckDB (embedded)")
     .argument("[text]", "case-insensitive substring of any message")
     .option("--sql <query>", "run this SQL instead (the views are listed below)")
     .option("-s, --session <id>", "only this session (full id or prefix)")
@@ -332,6 +401,10 @@ export function registerTranscript(program: Command, VERSION: string): void {
          FROM (
            SELECT session_id, machine, "user", json->>'type' AS type, json->>'timestamp' AS timestamp, json::VARCHAR AS body FROM lines
            UNION ALL
+           -- DISTINCT: 縮む前の写しにもある step は 2 行ある (devin_steps)。当たった行だけを畳む (全 step を畳むとメモリに載る)
+           (SELECT DISTINCT session_id, machine, "user", 'devin.' || coalesce((json->>'source'), 'step'), (json->>'timestamp'), json::VARCHAR AS body
+            FROM devin_steps WHERE contains(lower(json::VARCHAR), lower(${q(text!)})))
+           UNION ALL
            -- 値だけを並べる: state.json をそのまま文字列にすると "label" / "archived" 等のキー名が全行に当たる。
            -- metadata は key も入れる: 値の無い key (done 等) は key そのものが中身
            SELECT session_id, machine, "user", 'ccx.state', label_recorded_at,
@@ -339,7 +412,8 @@ export function registerTranscript(program: Command, VERSION: string): void {
            FROM sessions
          )
          WHERE contains(lower(body), lower(${q(text!)}))
-         ORDER BY type = 'ccx.state' DESC, timestamp DESC
+         -- Devin の記録は規則や指示の全文を system の step に持つ。よくある語はそこに毎 session 当たるので、最後に回す
+         ORDER BY type = 'ccx.state' DESC, coalesce(type = 'devin.system', false), timestamp DESC
          LIMIT ${o.limit ?? 50}`;
       const r = await c.runAndReadAll(sql);
       const cols = r.columnNames();
@@ -389,26 +463,30 @@ export function registerTranscript(program: Command, VERSION: string): void {
 
   transcript
     .command("prune")
-    .description("Delete local transcripts whose copy in the store matches byte for byte")
+    .description("Delete local Claude Code and Devin CLI transcripts whose copy in the store matches byte for byte (Devin's own sessions.db is not touched)")
     .argument("[session-id...]", "session ids (a unique prefix is enough)")
-    .option("--ended", "every local session that is not running")
+    .option("--ended", "every local session that is not running (Claude Code and Devin CLI)")
     .option("--archived", "every local session marked archived and not running (running ones are listed as skipped)")
     .option("--json", "print as JSON")
     .action(async (ids: string[], o) => {
       const c = await client();
-      const { picked, running, skippedRunning } = await select(ids, { ended: Boolean(o.ended), archived: Boolean(o.archived) }, { excludeRunning: true });
+      const { picked, running, skippedRunning, devin } = await select(ids, { ended: Boolean(o.ended), archived: Boolean(o.archived) }, { excludeRunning: true });
       const results = [];
       let refused = 0;
       // Matched by the selector but left alone. Said, so "pushed 70, pruned 69" needs no diff;
       // not counted as refused, so a live session does not turn every prune into exit 1
-      for (const t of skippedRunning) {
+      for (const t of [...skippedRunning, ...devin.skippedRunning]) {
         results.push({ sessionId: t.sessionId, status: "skipped", reason: "session is running" });
         if (!o.json) console.log(`${"skipped".padEnd(7)} ${t.sessionId}  session is running`);
       }
-      for (const t of picked) {
-        let r: Awaited<ReturnType<typeof c.prune>>;
+      const jobs = [
+        ...picked.map((t) => ({ sessionId: t.sessionId, path: t.path, run: () => c.prune(t, running) })),
+        ...devin.picked.map((t) => ({ sessionId: t.sessionId, path: t.path, run: () => pruneDevin(c, t) })),
+      ];
+      for (const t of jobs) {
+        let r: PruneResult;
         try {
-          r = await c.prune(t, running);
+          r = await t.run();
         } catch (e) {
           // 消すかどうかを決められなかったものは消していない。残りは続ける
           const error = e instanceof Error ? e.message : String(e);
@@ -441,6 +519,18 @@ async function pullOne(
 ): Promise<Record<string, unknown>> {
   const id = await c.resolve(idOrPrefix);
   if (!id) throw new Error(`no session in the store matches ${idOrPrefix}`);
+  if (DEVIN_SESSION_ID.test(id)) {
+    const r = await pullDevin(c, id, { force: Boolean(o.force) });
+    if (r.stateApplied && r.state) await reportState(cfg.hub, cfg.machine, id, r.state);
+    if (r.stateError) console.error(`(${id}: the store's state was not applied: this machine's declared state could not be read: ${r.stateError})`);
+    if (!o.json) {
+      console.log(`${r.status}  ${r.path}`);
+      if (r.replaced) console.log(`the previous local file was kept as ${r.replaced}`);
+      console.log(`pushed from ${r.meta.machine} (${r.meta.user}) at ${r.meta.pushedAt}; cwd was ${r.meta.cwd || "unknown"}`);
+      console.log("Devin resumes from its own sessions.db, not from this file: on a machine that never ran the session it is only for reading");
+    }
+    return { sessionId: id, ...r };
+  }
   const r = await c.pull(id, claudeHome(), Boolean(o.force));
   // pull が手元に写した宣言状態も center に報告する (mark と同じ経路。手元に書いた唯一の他の場所)
   if (r.stateApplied && r.state) await reportState(cfg.hub, cfg.machine, id, r.state);
